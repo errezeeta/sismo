@@ -3,8 +3,10 @@ package dev.javi.sismo
 import dev.javi.sismo.data.*
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.encodeToString
+import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Test
@@ -13,7 +15,7 @@ import java.io.IOException
 import java.security.MessageDigest
 
 class MemoryVault : Vault {
-    val map = mutableMapOf<String, String>()
+    val map = java.util.concurrent.ConcurrentHashMap<String, String>()
     override fun read(name: String) = map[name]
     override fun write(name: String, value: String?) { if (value == null) map.remove(name) else map[name] = value }
     override fun clear() = map.clear()
@@ -74,11 +76,30 @@ class ApiTest {
         var now = 1_000_000_000_000L
         val repo = Repo(api, vault) { now }
         fun days() = server.takeRequest().requestUrl!!.queryParameter("days")
-        reply(200, sync); repo.refresh(); assertEquals("90", days())
         reply(200, sync); repo.refresh(); assertEquals("7", days())
-        now += 25 * 3_600_000L; reply(200, sync); repo.refresh(); assertEquals("90", days())
+        reply(200, sync); assertNotNull(repo.history()); assertEquals("90", days())
+        assertNull(repo.history())
+        now += 25 * 3_600_000L; reply(200, sync); assertNotNull(repo.history()); assertEquals("90", days())
         assertEquals(1, repo.saved().nights.size)
         repo.forget(); assertTrue(vault.map.isEmpty())
+    }
+    /** La tira no espera al resumen, que es lo lento. */
+    @Test fun theStripDoesNotWaitForTheSummary() = runBlocking {
+        val shown = mutableListOf<String>()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest) =
+                if ("/v2/day" in request.path!!) MockResponse().setBody("""{"date":"2026-12-29"}""")
+                else MockResponse().setBody(sync).setBodyDelay(700, java.util.concurrent.TimeUnit.MILLISECONDS)
+        }
+        assertNull(Repo(api, vault).open("2026-12-29", { shown += "resumen" }, { shown += "tira" }))
+        assertEquals(listOf("tira", "resumen"), shown)
+    }
+    @Test fun disconnectingHalfwayLeavesNothingBehind() = runBlocking {
+        val repo = Repo(api, vault)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse { vault.clear(); return MockResponse().setBody(sync).setHeader("X-Sismo-Session", "nueva") }
+        }
+        repo.refresh(); assertTrue(vault.map.isEmpty())
     }
     @Test fun settledDaysAreNotAskedAgain() = runBlocking {
         val repo = Repo(api, vault)

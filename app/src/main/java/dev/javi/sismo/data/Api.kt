@@ -92,7 +92,7 @@ class Api(private val http: OkHttpClient, private val vault: Vault, server: Stri
             delay(pause)
             send(request)
         }
-        answer.session?.let { vault.write(SESSION, it) }
+        answer.session?.let { if (connected) vault.write(SESSION, it) }
         try { JSON.decodeFromString<T>(answer.body) } catch (e: SerializationException) { throw SismoException(Trouble.SERVER, e) }
     }
 

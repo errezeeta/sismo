@@ -61,7 +61,7 @@ fun DayScreen(state: State, actions: Actions, now: LocalTime, onSettings: () -> 
     val key = state.date.toString()
     val today = state.date == state.today
     DayBar(state, actions, onSettings)
-    Say(headline(state.book, state.date, state.today), Type.lead, modifier = Modifier.padding(horizontal = EDGE, vertical = 14.dp))
+    Say(if (state.first) "Trayendo tus datos de Google…" else headline(state.book, state.date, state.today), Type.lead, modifier = Modifier.padding(horizontal = EDGE, vertical = 14.dp))
     val inside = state.inside[key]
     val night = state.book.night(key)
     val workouts = remember(state.book, key) { state.book.workouts.filter { it.date == key } }
@@ -69,7 +69,7 @@ fun DayScreen(state: State, actions: Actions, now: LocalTime, onSettings: () -> 
     val trace = remember(inside, night, workouts, minute) { Trace(inside ?: Inside(key), night, workouts, minute) }
     Strip(trace, key)
     if (trace.pulse.isEmpty()) Say(
-        if (state.busy || inside == null && state.trouble == null) "Trayendo la tira de este día…" else "La pulsera no ha enviado pulso de este día.",
+        if (inside == null && state.trouble == null) "Trayendo la tira de este día…" else "La pulsera no ha enviado pulso de este día.",
         Type.body, ink.soft, Modifier.padding(horizontal = EDGE, vertical = 8.dp),
     )
     workouts.forEach { WorkoutRow(it, null) }
@@ -84,7 +84,7 @@ fun DayScreen(state: State, actions: Actions, now: LocalTime, onSettings: () -> 
 @Composable
 private fun Kind.rows(state: State, onMetric: (Metric) -> Unit, today: Boolean) {
     val shown = Metric.entries.filter { it.kind == this && (it.value(state.book, state.date.toString()) != null || usual(state.book, it, state.date) != null) }
-    if (shown.isEmpty()) Say("Todavía no hay medidas.", color = LocalInk.current.soft, modifier = Modifier.padding(horizontal = EDGE))
+    if (shown.isEmpty()) Say(if (state.first) "Llegando…" else "Todavía no hay medidas.", color = LocalInk.current.soft, modifier = Modifier.padding(horizontal = EDGE))
     shown.forEachIndexed { i, m -> if (i > 0) Rule(); Row(state, m, today) { onMetric(m) } }
 }
 

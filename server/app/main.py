@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
 from fastapi import FastAPI, Header, HTTPException, Query, Response
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
@@ -54,7 +55,8 @@ class Exchange(BaseModel):
 
 def create_app(settings: Settings | None = None, *, store=None, auth=None, sismo: Sismo | None = None) -> FastAPI:
     settings = settings or Settings.from_environment()
-    http = httpx.Client()
+    # Las conexiones con Google se conservan: abrirlas de nuevo cuesta más que la consulta.
+    http = httpx.Client(limits=httpx.Limits(max_keepalive_connections=20, keepalive_expiry=240))
     if store is None and settings.google_cloud_project:
         store = GoogleRefreshTokenSecret(
             project_id=settings.google_cloud_project,
@@ -88,6 +90,7 @@ def create_app(settings: Settings | None = None, *, store=None, auth=None, sismo
         sismo = sismo or Sismo(GoogleClient(**google, store=store))
 
     app = FastAPI(title="Sismo", version="1.0.0", docs_url=None, redoc_url=None, openapi_url=None)
+    app.add_middleware(GZipMiddleware, minimum_size=1000)
 
     @app.get("/api/health")
     def health() -> dict[str, bool]:

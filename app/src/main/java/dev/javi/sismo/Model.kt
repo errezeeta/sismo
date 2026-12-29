@@ -50,7 +50,10 @@ data class State(
     val progress: Float? = null,
     val open: String? = null,
     val apk: File? = null,
-)
+) {
+    /** Primera carga: aún no se sabe si hay datos o no. */
+    val first get() = busy && book.syncedAt == 0L
+}
 
 interface Actions {
     fun refresh() = Unit
@@ -70,6 +73,7 @@ class Model(app: Application) : AndroidViewModel(app), Actions {
     private val _state = MutableStateFlow(State(goal = prefs.goal, look = prefs.look, morning = prefs.morning))
     val state = _state.asStateFlow()
     private var ticking: Job? = null
+    private var behind: Job? = null
     private var checkedAt = 0L
 
     init {
@@ -93,6 +97,7 @@ class Model(app: Application) : AndroidViewModel(app), Actions {
         ticking?.cancel()
         ticking = viewModelScope.launch {
             launch { checkUpdate() }
+            if (_state.value.connected == true) { Fresh.schedule(app, true); recall() }
             while (true) {
                 val today = LocalDate.now()
                 _state.update { if (it.today == today) it else it.copy(today = today, date = if (it.date == it.today) today else it.date) }
@@ -102,23 +107,39 @@ class Model(app: Application) : AndroidViewModel(app), Actions {
         }
     }
 
+    /** Lo que se haya bajado en segundo plano desde la última vez. */
+    private suspend fun recall() {
+        val book = repo.saved()
+        if (book.syncedAt <= _state.value.book.syncedAt) return
+        keep(book)
+        repo.savedInside(LocalDate.now().toString())?.let(::keep)
+    }
+
     override fun refresh() {
         if (_state.value.busy) return
         _state.update { it.copy(busy = true) }
         viewModelScope.launch {
-            attempt {
-                val book = repo.refresh()
-                _state.update { it.copy(book = book, trouble = null, connected = true) }
-                look(_state.value.date)
-            }
-            _state.update { it.copy(busy = false) }
+            val date = _state.value.date
+            val trouble = repo.open(date.toString(), ::keep, ::keep)
+            _state.update { it.copy(busy = false, trouble = trouble) }
+            if (trouble == null) backstage(date)
         }
     }
+
+    /** Lo que no corre prisa, cuando ya tienes delante lo de hoy. Si falla, se repite en la siguiente vuelta. */
+    private fun backstage(date: LocalDate) {
+        if (behind?.isActive == true) return
+        behind = viewModelScope.launch {
+            launch { quietly { repo.history()?.let(::keep) } }
+            launch { quietly { repo.ahead((1L..6L).map { date.minusDays(it).toString() }, ::keep) } }
+        }
+    }
+    private suspend fun quietly(block: suspend () -> Unit) { try { block() } catch (_: SismoException) {} }
 
     override fun show(date: LocalDate) {
         if (date > _state.value.today) return
         _state.update { it.copy(date = date) }
-        if (_state.value.connected == true) viewModelScope.launch { attempt { look(date) } }
+        if (_state.value.connected == true) viewModelScope.launch { attempt { look(date) }; quietly { repo.ahead(listOf(date.minusDays(1).toString()), ::keep) } }
     }
 
     private suspend fun look(date: LocalDate) {
@@ -126,6 +147,7 @@ class Model(app: Application) : AndroidViewModel(app), Actions {
         if (key !in _state.value.inside) repo.savedInside(key)?.let { keep(it) }
         keep(repo.inside(key))
     }
+    private fun keep(b: Book) = _state.update { if (it.connected == true) it.copy(book = b) else it }
     private fun keep(i: Inside) = _state.update { it.copy(inside = it.inside + (i.date to i)) }
 
     private suspend fun attempt(block: suspend () -> Unit) {
@@ -148,6 +170,7 @@ class Model(app: Application) : AndroidViewModel(app), Actions {
             try {
                 repo.api.finishLogin(handoff, state)
                 _state.update { it.copy(connected = true, trouble = null) }
+                Fresh.schedule(app, true)
                 refresh()
             } catch (e: SismoException) { say("No se ha podido terminar la conexión. Vuelve a intentarlo.") }
         }
@@ -155,6 +178,8 @@ class Model(app: Application) : AndroidViewModel(app), Actions {
 
     override fun disconnect() {
         viewModelScope.launch {
+            behind?.cancel()
+            Fresh.schedule(app, false)
             repo.forget()
             morning(false)
             _state.update { it.copy(connected = false, book = Book(), inside = emptyMap(), trouble = null, date = it.today) }

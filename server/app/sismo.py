@@ -147,7 +147,7 @@ class Sismo:
     def _gather(self, jobs: dict) -> tuple[dict, dict]:
         self.google.connect()
         found, failed = {}, {}
-        with ThreadPoolExecutor(max_workers=8) as pool:
+        with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
             pending = {key: pool.submit(job) for key, job in jobs.items()}
             for key, future in pending.items():
                 try:
