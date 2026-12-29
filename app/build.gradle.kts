@@ -59,14 +59,14 @@ android {
 }
 
 // El Android de las pruebas lo baja y lo guarda Gradle: Robolectric lo pediría a la red cada vez.
-val testAndroid: Configuration by configurations.creating
-val testAndroidDir = layout.buildDirectory.dir("robolectric")
-val copyTestAndroid by tasks.registering(Copy::class) { from(testAndroid); into(testAndroidDir) }
+// La 14 es la de las pruebas (sdk = 34); la 15, la que Robolectric 4.14 usa para los recursos.
+// Cada una en su configuración: juntas, Gradle se quedaría solo con la más nueva.
+val testAndroid = listOf("14-robolectric-10818077-i7", "15-robolectric-12650502-i7").map { version ->
+    configurations.detachedConfiguration(dependencies.create("org.robolectric:android-all-instrumented:$version")).apply { isTransitive = false }
+}
+val copyTestAndroid by tasks.registering(Sync::class) { from(testAndroid); into(layout.buildDirectory.dir("robolectric")) }
 
 dependencies {
-    // La 14 es la de las pruebas (sdk = 34); la 15, la que Robolectric 4.14 usa para los recursos.
-    testAndroid("org.robolectric:android-all-instrumented:14-robolectric-10818077-i7") { isTransitive = false }
-    testAndroid("org.robolectric:android-all-instrumented:15-robolectric-12650502-i7") { isTransitive = false }
     implementation(platform("androidx.compose:compose-bom:2025.05.01"))
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-core")
