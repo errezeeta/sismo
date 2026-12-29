@@ -1,0 +1,228 @@
+package dev.javi.sismo.ui
+
+import androidx.compose.animation.core.*
+import androidx.compose.animation.splineBasedDecay
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.layout.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.dp
+import dev.javi.sismo.*
+import dev.javi.sismo.data.*
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+/** Lo que sale en la tira de un día, ya preparado para dibujar. */
+@Immutable
+class Trace(val inside: Inside, val night: Night?, val workouts: List<Workout>, private val now: Int?) {
+    val from = minOf(0, night?.start ?: 0)
+    val until = now ?: 1440
+    val pulse = inside.pulse.filter { it.size == 4 && it[0] in from - 30..until }
+    val steps = inside.steps.filter { it.size == 2 && it[0] in from - 30..until }
+    /** Decenas redondas que dejan aire por arriba y por abajo. */
+    val low = ((pulse.minOfOrNull { it[2] } ?: 50) / 10 * 10 - 10).coerceAtLeast(30)
+    val high = maxOf(low + 60, (pulse.maxOfOrNull { it[3] } ?: 110) / 10 * 10 + 10)
+    /** Hoy se abre en ahora; un día pasado, en su momento más movido. */
+    val opening = (if (now != null) pulse.lastOrNull() else pulse.maxByOrNull { it[1] })?.get(0) ?: until
+    val mostSteps = maxOf(400, steps.maxOfOrNull { it[1] } ?: 0)
+    fun pulseAt(minute: Int) = pulse.minByOrNull { abs(it[0] + 2 - minute) }?.takeIf { abs(it[0] + 2 - minute) <= 8 }
+    fun stepsAt(minute: Int) = steps.lastOrNull { minute >= it[0] && minute < it[0] + 15 }?.get(1) ?: 0
+}
+
+/** Tramos seguidos: donde la pulsera no midió, la tinta se corta. */
+private fun runs(pulse: List<List<Int>>): List<List<List<Int>>> {
+    val out = mutableListOf<MutableList<List<Int>>>()
+    pulse.forEach { p -> if (out.isEmpty() || p[0] - out.last().last()[0] > 15) out += mutableListOf(p) else out.last() += p }
+    return out
+}
+
+/**
+ * El día en una tira de papel. La aguja no se mueve: se mueve el papel, con el dedo o
+ * con inercia, y arriba se lee lo que hay debajo de la aguja.
+ */
+@Composable
+fun Strip(trace: Trace, key: Any, modifier: Modifier = Modifier) {
+    val ink = LocalInk.current
+    val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val measure = rememberTextMeasurer()
+    val scale = with(density) { 1.25.dp.toPx() } // por minuto
+    val start = trace.opening
+    val at = remember(key) { Animatable(maxOf(trace.from, start - 300).toFloat()) }
+    // Los límites van aparte: si llega más día, el papel crece y la aguja sigue donde estaba.
+    LaunchedEffect(key, trace.from, trace.until) { at.updateBounds(trace.from.toFloat(), trace.until.toFloat()) }
+    LaunchedEffect(key, trace.pulse.isEmpty()) { if (trace.pulse.isNotEmpty()) at.animateTo(start.toFloat(), tween(1100, easing = CubicBezierEasing(.2f, .7f, .2f, 1f))) }
+    var held by remember { mutableStateOf(false) }
+    val hour = Math.floorDiv(at.value.roundToInt(), 60)
+    LaunchedEffect(hour) { if (held) haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick) }
+    val decay = remember(density) { splineBasedDecay<Float>(density) }
+
+    Column(modifier) {
+        Readout(trace, at.value.roundToInt())
+        Canvas(
+            Modifier.fillMaxWidth().height(286.dp)
+                .draggable(
+                    rememberDraggableState { dx -> scope.launch { at.snapTo(at.value - dx / scale) } }, Orientation.Horizontal,
+                    onDragStarted = { held = true },
+                    onDragStopped = { v ->
+                        // La inercia se calcula en píxeles, que es como la siente el dedo.
+                        val target = decay.calculateTargetValue(0f, -v) / scale
+                        at.animateTo((at.value + target).coerceIn(trace.from.toFloat(), trace.until.toFloat()), spring(stiffness = 60f, dampingRatio = 1f), -v / scale)
+                        held = false
+                    },
+                )
+                .semantics {
+                    contentDescription = "Tira del día: pulso, pasos y sueño"
+                    stateDescription = spoken(trace, at.value.roundToInt())
+                    progressBarRangeInfo = ProgressBarRangeInfo(at.value, trace.from.toFloat()..trace.until.toFloat())
+                    setProgress { v -> scope.launch { at.animateTo(v) }; true }
+                },
+        ) {
+            val shift = at.value * scale - size.width / 2
+            val top = 22.dp.toPx(); val bottom = size.height - 22.dp.toPx()
+            grid(ink, shift, top = top, bottom = bottom)
+            holes(ink, shift, 11.dp.toPx()); holes(ink, shift, size.height - 11.dp.toPx())
+            paint(trace, ink, scale, shift, top, bottom)
+            val first = Math.floorDiv(((shift / scale).toInt()), 60) - 1
+            for (h in first..first + (size.width / scale / 60).toInt() + 3) {
+                if (h * 60 < trace.from - 60 || h > 24) continue
+                val x = h * 60 * scale - shift
+                put(measure, clock(h * 60), Offset(x + 4.dp.toPx(), top + 3.dp.toPx()), Type.print.copy(color = ink.soft))
+            }
+            scaleMarks(trace, top, bottom) { bpm, y ->
+                val t = measure.measure("$bpm", Type.print.copy(color = ink.soft))
+                drawRect(ink.paper.copy(alpha = .8f), Offset(0f, y - t.size.height / 2f), Size(t.size.width + 10.dp.toPx(), t.size.height.toFloat()))
+                drawText(t, topLeft = Offset(6.dp.toPx(), y - t.size.height / 2f))
+            }
+            // La aguja
+            val x = size.width / 2
+            drawLine(ink.pen, Offset(x, top), Offset(x, bottom), 1.5.dp.toPx())
+            trace.pulseAt(at.value.roundToInt())?.let { p ->
+                val y = yOf(p[1].toFloat(), trace, top, bottom)
+                drawCircle(ink.paper, 8.dp.toPx(), Offset(x, y)); drawCircle(ink.pen, 5.5.dp.toPx(), Offset(x, y))
+            }
+        }
+        Whole(trace, at.value) { m -> scope.launch { at.animateTo(m.coerceIn(trace.from.toFloat(), trace.until.toFloat()), tween(450)) } }
+    }
+}
+
+@Composable
+private fun Readout(trace: Trace, minute: Int) {
+    val ink = LocalInk.current
+    val pulse = trace.pulseAt(minute)
+    Row(Modifier.fillMaxWidth().padding(horizontal = EDGE).clearAndSetSemantics {}, verticalAlignment = Alignment.Bottom) {
+        Say(pulse?.get(1)?.toString() ?: "––", Type.hero)
+        Say("lpm", Type.print, ink.soft, Modifier.padding(start = 6.dp, bottom = 11.dp))
+        Spacer(Modifier.weight(1f))
+        Column(Modifier.padding(bottom = 8.dp), horizontalAlignment = Alignment.End) {
+            Say(clock(minute), Type.printBold.copy(fontSize = Type.body.fontSize), ink.pen)
+            Say(doing(trace, minute), Type.print, ink.soft)
+        }
+    }
+}
+
+private fun doing(trace: Trace, minute: Int): String {
+    trace.workouts.firstOrNull { minute in it.start..it.end }?.let { return it.title() }
+    trace.night?.stageAt(minute)?.let { return if (it == Stage.AWAKE) "despierto en la cama" else "sueño ${it.label.let { l -> if (l == "REM") l else l.lowercase() }}" }
+    val steps = trace.stepsAt(minute)
+    return when { steps > 0 -> "${number(steps.toDouble())} pasos en 15 min"; trace.pulseAt(minute) == null -> "sin lectura"; else -> "en calma" }
+}
+private fun spoken(trace: Trace, minute: Int) = "${clock(minute)}, ${trace.pulseAt(minute)?.let { "${it[1]} latidos por minuto, " } ?: ""}${doing(trace, minute)}"
+
+private fun DrawScope.holes(ink: Ink, shift: Float, y: Float) {
+    val gap = 30.dp.toPx()
+    var x = -Math.floorMod(shift.toInt(), gap.toInt()).toFloat() + gap / 2
+    while (x < size.width + gap) { drawCircle(ink.coarse, 3.2.dp.toPx(), Offset(x, y)); x += gap }
+}
+
+private const val BAND = .68f // el pulso ocupa la parte alta; pasos y sueño, la baja
+private fun yOf(bpm: Float, t: Trace, top: Float, bottom: Float): Float {
+    val a = top + (bottom - top) * .1f; val b = top + (bottom - top) * BAND
+    return b - (bpm - t.low) / (t.high - t.low) * (b - a)
+}
+private inline fun scaleMarks(t: Trace, top: Float, bottom: Float, mark: (Int, Float) -> Unit) {
+    val step = if (t.high - t.low > 90) 40 else 20
+    var v = (t.low + step - 1) / step * step
+    while (v < t.high) { if (v > t.low) mark(v, yOf(v.toFloat(), t, top, bottom)); v += step }
+}
+
+private fun DrawScope.paint(t: Trace, ink: Ink, scale: Float, shift: Float, top: Float, bottom: Float) {
+    fun x(m: Int) = m * scale - shift
+    fun seen(a: Int, b: Int) = x(b) >= 0 && x(a) <= size.width
+    val floor = bottom - 1.dp.toPx(); val room = (bottom - top) * (1 - BAND) - 10.dp.toPx()
+    // Dormido: una franja por fase, más baja cuanto más profundo.
+    t.night?.segments?.forEach { s ->
+        if (seen(s.from, s.to)) {
+            val stage = stageOf(s.stage)
+            val h = room * (1f - .24f * stage.ordinal)
+            drawRect(ink.of(stage).copy(alpha = .85f), Offset(x(s.from), floor - h), Size((s.to - s.from) * scale, h))
+        }
+    }
+    t.steps.forEach { (m, n) ->
+        if (seen(m, m + 15)) {
+            val h = (room * n / t.mostSteps).coerceAtLeast(2f)
+            drawRect(ink.move, Offset(x(m) + 1.5.dp.toPx(), floor - h), Size(15 * scale - 3.dp.toPx(), h))
+        }
+    }
+    t.workouts.forEach { w ->
+        if (seen(w.start, w.end)) {
+            val y = top + 24.dp.toPx(); val leg = 7.dp.toPx()
+            drawPath(Path().apply { moveTo(x(w.start), y + leg); lineTo(x(w.start), y); lineTo(x(w.end), y); lineTo(x(w.end), y + leg) }, ink.move, style = trace(2.dp.toPx()))
+        }
+    }
+    runs(t.pulse).forEach { run ->
+        val part = run.filter { seen(it[0] - 30, it[0] + 30) }
+        if (part.isEmpty()) return@forEach
+        val range = Path().apply {
+            part.forEachIndexed { i, p -> yOf(p[3].toFloat(), t, top, bottom).let { if (i == 0) moveTo(x(p[0] + 2), it) else lineTo(x(p[0] + 2), it) } }
+            part.asReversed().forEach { lineTo(x(it[0] + 2), yOf(it[2].toFloat(), t, top, bottom)) }
+            close()
+        }
+        drawPath(range, ink.ink.copy(alpha = .13f))
+        val line = Path().apply { part.forEachIndexed { i, p -> yOf(p[1].toFloat(), t, top, bottom).let { if (i == 0) moveTo(x(p[0] + 2), it) else lineTo(x(p[0] + 2), it) } } }
+        drawPath(line, ink.ink, style = trace(2.dp.toPx()))
+    }
+}
+
+/** El día entero en pequeño; se toca o se arrastra para ir a una hora. */
+@Composable
+private fun Whole(trace: Trace, at: Float, go: (Float) -> Unit) {
+    val ink = LocalInk.current
+    val span = (1440 - trace.from).toFloat()
+    val jump by rememberUpdatedState(go)
+    Canvas(
+        Modifier.padding(horizontal = EDGE).padding(top = 6.dp).fillMaxWidth().height(48.dp)
+            .pointerInput(trace.from) { detectTapGestures { jump(trace.from + it.x / size.width * span) } }
+            .clearAndSetSemantics {},
+    ) {
+        fun x(m: Int) = (m - trace.from) / span * size.width
+        val h = size.height
+        drawLine(ink.coarse, Offset(0f, h - 1), Offset(size.width, h - 1), 1.dp.toPx())
+        trace.night?.let { drawRect(ink.sleep.copy(alpha = .28f), Offset(x(it.start), h * .72f), Size(x(it.end) - x(it.start), h * .28f)) }
+        trace.steps.forEach { (m, n) -> (h * .5f * n / trace.mostSteps).let { drawRect(ink.move.copy(alpha = .75f), Offset(x(m), h - it), Size(15 / span * size.width, it)) } }
+        runs(trace.pulse).forEach { run ->
+            drawPath(Path().apply { run.forEachIndexed { i, p -> (h * .8f * (1 - (p[1] - trace.low).toFloat() / (trace.high - trace.low))).let { if (i == 0) moveTo(x(p[0]), it) else lineTo(x(p[0]), it) } } }, ink.ink.copy(alpha = .75f), style = trace(1.2.dp.toPx()))
+        }
+        val c = (at - trace.from) / span * size.width
+        clipRect { drawLine(ink.pen, Offset(c, 0f), Offset(c, h), 2.dp.toPx()) }
+    }
+}

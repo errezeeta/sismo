@@ -1,0 +1,58 @@
+package dev.javi.sismo
+
+import dev.javi.sismo.data.*
+import org.junit.Assert.*
+import org.junit.Test
+import java.time.LocalDate
+import java.time.OffsetDateTime
+
+class ReadingTest {
+    private val today = LocalDate.of(2026, 12, 29)
+    private fun book(rest: Double?, asleep: Int?, steps: Int? = null) = Book(
+        (1L..20).map { Day(today.minusDays(it).toString(), 8000, rest = 55.0 + it % 3) } + Day(today.toString(), steps, rest = rest),
+        (1L..20).map { Night(today.minusDays(it).toString(), 0, 440, asleep = 410 + (it % 3).toInt() * 10) } + listOfNotNull(asleep?.let { Night(today.toString(), 0, 440, asleep = it) }),
+    )
+
+    @Test fun saysWhatIsUnusual() {
+        assertEquals("Has dormido 5 h, menos de lo que sueles. El pulso en reposo, en 62 lpm, está por encima de lo tuyo.", headline(book(62.0, 300), today, today))
+        assertEquals("Has dormido 7 h, lo habitual en ti.", headline(book(56.0, 420), today, today))
+        assertEquals("Llevas 1.200 pasos.", headline(book(null, null, 1200), today, today))
+    }
+    @Test fun saysWhenThereIsNothing() {
+        assertTrue(headline(Book(), today, today).startsWith("Aún no ha llegado nada"))
+        assertEquals("De este día no hay datos.", headline(Book(), today.minusDays(3), today))
+    }
+    @Test fun usualNeedsAWeekAndIgnoresTheDayItself() {
+        val few = Book((1L..6).map { Day(today.minusDays(it).toString(), 100) })
+        assertNull(usual(few, Metric.STEPS, today))
+        val u = usual(book(200.0, null), Metric.REST, today)!!
+        assertEquals(57.0, u.max, 0.0)
+        assertEquals(Place.ABOVE, u.place(200.0)); assertEquals(Place.USUAL, u.place(56.0))
+    }
+    @Test fun changeComparesPeriods() {
+        val b = Book((0L..13).map { Day(today.minusDays(it).toString(), if (it < 7) 9000 else 8000) })
+        assertEquals("1.000 más de media que en los 7 días anteriores.", change(b, Metric.STEPS, today, 7))
+        assertEquals("Igual que en los 7 días anteriores.", change(Book((0L..13).map { Day(today.minusDays(it).toString(), 8000) }), Metric.STEPS, today, 7))
+        assertNull(change(b, Metric.STEPS, today, 30))
+    }
+    @Test fun formats() {
+        assertEquals("23:30", clock(-30)); assertEquals("00:00", clock(1440)); assertEquals("7 h 5 min", duration(425)); assertEquals("−0,4 °C", Metric.SKIN.withUnit(-.4))
+        assertEquals("0,0", Metric.SKIN.text(0.01)); assertEquals("8.120", number(8120.0))
+    }
+    @Test fun morningWaitsForYouToBeUp() {
+        val up = "2026-12-29T07:00:00+01:00"
+        fun at(t: String) = Morning.ready(up, OffsetDateTime.parse("2026-12-29T$t:00+01:00"))
+        assertFalse(at("07:05")); assertTrue(at("07:20")); assertFalse(at("13:00")); assertFalse(Morning.ready("", OffsetDateTime.now()))
+    }
+    @Test fun mergeKeepsHistoryAndWhatGoogleCouldNotGive() {
+        val old = Book(listOf(Day("2026-12-01", 1), Day("2026-12-28", 5, rest = 50.0), Day("2026-12-29", 6)), listOf(Night("2026-12-28", 0, 400, asleep = 380)), fullAt = 9)
+        val sync = Sync("2026-12-29", "2026-12-23", "", listOf(Day("2026-12-28", 7), Day("2026-12-29", 8)), missing = listOf("rest", "sleep"))
+        val new = old.merge(sync, 100, false)
+        assertEquals(listOf(Day("2026-12-01", 1), Day("2026-12-28", 7, rest = 50.0), Day("2026-12-29", 8)), new.days)
+        assertEquals(1, new.nights.size); assertEquals(9, new.fullAt); assertEquals(100, new.syncedAt)
+        assertTrue(old.merge(sync.copy(missing = emptyList()), 1, true).nights.isEmpty())
+    }
+    @Test fun versions() {
+        assertTrue(Updater.isNewer("1.10.0", "1.9.3")); assertFalse(Updater.isNewer("1.0.0", "1.0.0")); assertFalse(Updater.isNewer("raro", "1.0.0"))
+    }
+}

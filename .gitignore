@@ -1,0 +1,12 @@
+.gradle/
+build/
+local.properties
+.kotlin/
+.idea/
+.DS_Store
+*.jks
+*.keystore
+*.apk
+**/.venv/
+**/__pycache__/
+backend/.env
