@@ -6,12 +6,14 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.javi.sismo.data.*
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.time.LocalDate
 
@@ -25,12 +27,10 @@ class Prefs(private val p: SharedPreferences) {
     var look: Look
         get() = runCatching { Look.valueOf(p.getString("look", null)!!) }.getOrDefault(Look.AUTO)
         set(v) = p.edit().putString("look", v.name).apply()
-    var morning: Boolean
-        get() = p.getBoolean("morning", false)
-        set(v) = p.edit().putBoolean("morning", v).apply()
-    var told: String?
-        get() = p.getString("told", null)
-        set(v) = p.edit().putString("told", v).apply()
+    fun on(a: Alert) = p.getBoolean(a.key, false)
+    fun turn(a: Alert, on: Boolean) = p.edit().putBoolean(a.key, on).apply()
+    fun told(a: Alert): String? = p.getString("told-${a.key}", null)
+    fun tell(a: Alert, day: String) = p.edit().putString("told-${a.key}", day).apply()
 }
 
 data class State(
@@ -45,7 +45,10 @@ data class State(
     val message: String? = null,
     val goal: Int = 8000,
     val look: Look = Look.AUTO,
-    val morning: Boolean = false,
+    val alerts: Set<Alert> = emptySet(),
+    val notes: List<Note> = emptyList(),
+    /** Imagen lista para mandar. */
+    val picture: File? = null,
     val release: Release? = null,
     val progress: Float? = null,
     val open: String? = null,
@@ -53,6 +56,13 @@ data class State(
 ) {
     /** Primera carga: aún no se sabe si hay datos o no. */
     val first get() = busy && book.syncedAt == 0L
+}
+
+/** Lo que se puede mandar como imagen. */
+sealed interface Card {
+    data class Today(val date: LocalDate) : Card
+    data class Sleep(val date: LocalDate) : Card
+    data class Effort(val workout: Workout) : Card
 }
 
 interface Actions {
@@ -64,13 +74,18 @@ interface Actions {
     fun look(look: Look) = Unit
     fun update() = Unit
     fun read() = Unit
+    fun note(note: Note) = Unit
+    fun unnote(note: Note) = Unit
+    /** Trae días sin cambiar el que se está mirando. */
+    fun peek(dates: List<LocalDate>) = Unit
+    fun share(card: Card) = Unit
 }
 
 class Model(app: Application) : AndroidViewModel(app), Actions {
     private val app = app as App
     private val repo get() = app.repo
     private val prefs = this.app.prefs
-    private val _state = MutableStateFlow(State(goal = prefs.goal, look = prefs.look, morning = prefs.morning))
+    private val _state = MutableStateFlow(State(goal = prefs.goal, look = prefs.look, alerts = Alert.entries.filter(prefs::on).toSet()))
     val state = _state.asStateFlow()
     private var ticking: Job? = null
     private var behind: Job? = null
@@ -79,10 +94,11 @@ class Model(app: Application) : AndroidViewModel(app), Actions {
     init {
         viewModelScope.launch {
             val book = repo.saved()
+            val notes = runCatching { repo.notes() }.getOrDefault(emptyList())
             val today = LocalDate.now()
             val inside = repo.savedInside(today.toString())
             _state.update {
-                it.copy(connected = repo.api.connected, book = book, inside = if (inside == null) emptyMap() else mapOf(inside.date to inside))
+                it.copy(connected = repo.api.connected, book = book, notes = notes, inside = if (inside == null) emptyMap() else mapOf(inside.date to inside))
             }
             start()
         }
@@ -122,6 +138,7 @@ class Model(app: Application) : AndroidViewModel(app), Actions {
             val date = _state.value.date
             val trouble = repo.open(date.toString(), ::keep, ::keep)
             _state.update { it.copy(busy = false, trouble = trouble) }
+            launch { Widget.refresh(app) }
             if (trouble == null) backstage(date)
         }
     }
@@ -181,14 +198,48 @@ class Model(app: Application) : AndroidViewModel(app), Actions {
             behind?.cancel()
             Fresh.schedule(app, false)
             repo.forget()
-            morning(false)
-            _state.update { it.copy(connected = false, book = Book(), inside = emptyMap(), trouble = null, date = it.today) }
+            Alert.entries.forEach { alert(it, false) }
+            launch { Widget.refresh(app) }
+            _state.update { it.copy(connected = false, book = Book(), inside = emptyMap(), notes = emptyList(), trouble = null, date = it.today) }
         }
     }
 
     override fun goal(steps: Int) { prefs.goal = steps; _state.update { it.copy(goal = steps) } }
     override fun look(look: Look) { prefs.look = look; _state.update { it.copy(look = look) } }
-    fun morning(on: Boolean) { prefs.morning = on; Morning.schedule(app, on); _state.update { it.copy(morning = on) } }
+    fun alert(a: Alert, on: Boolean) {
+        prefs.turn(a, on)
+        if (a == Alert.MORNING) Morning.schedule(app, on)
+        _state.update { it.copy(alerts = if (on) it.alerts + a else it.alerts - a) }
+    }
+
+    override fun note(note: Note) = write(note, true)
+    override fun unnote(note: Note) = write(note, false)
+    private fun write(note: Note, on: Boolean) {
+        viewModelScope.launch {
+            val notes = runCatching { repo.note(note, on) }.getOrElse { say("No se ha podido guardar la nota."); return@launch }
+            _state.update { it.copy(notes = notes) }
+        }
+    }
+
+    override fun peek(dates: List<LocalDate>) {
+        viewModelScope.launch {
+            quietly {
+                for (key in dates.map { it.toString() }) if (key !in _state.value.inside) {
+                    repo.savedInside(key)?.let(::keep) ?: keep(repo.inside(key))
+                }
+            }
+        }
+    }
+
+    override fun share(card: Card) {
+        viewModelScope.launch {
+            val s = _state.value
+            val file = runCatching { withContext(Dispatchers.Default) { postcard(app, s, card) } }.getOrNull()
+            if (file == null) say("No se ha podido preparar la imagen.") else _state.update { it.copy(picture = file) }
+        }
+    }
+    fun shared() = _state.update { it.copy(picture = null) }
+
     fun say(text: String) = _state.update { it.copy(message = text) }
     override fun read() = _state.update { it.copy(message = null) }
 

@@ -20,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.runtime.*
@@ -30,11 +31,14 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
@@ -67,7 +71,7 @@ fun Page(title: String, scroll: ScrollState = rememberScrollState(), top: Dp = 0
 
 /** Fecha con flechas: el mismo día manda en Día y en Noche. */
 @Composable
-fun DayBar(state: State, actions: Actions, onSettings: (() -> Unit)? = null) {
+fun DayBar(state: State, actions: Actions, card: Card?, onSettings: (() -> Unit)? = null) {
     val ink = LocalInk.current
     val haptic = LocalHapticFeedback.current
     fun step(days: Long) { haptic.performHapticFeedback(HapticFeedbackType.SegmentTick); actions.show(state.date.plusDays(days)) }
@@ -79,28 +83,37 @@ fun DayBar(state: State, actions: Actions, onSettings: (() -> Unit)? = null) {
         IconButton({ step(-1) }) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Día anterior", tint = ink.ink) }
         val last = state.date >= state.today
         IconButton({ step(1) }, enabled = !last) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Día siguiente", tint = if (last) ink.coarse else ink.ink) }
+        if (card != null) IconButton({ actions.share(card) }) { Icon(Icons.Filled.Share, "Compartir", tint = ink.ink) }
         if (onSettings != null) IconButton(onSettings) { Icon(Icons.Filled.Settings, "Ajustes", tint = ink.ink) }
     }
 }
 
 @Composable
-fun DayScreen(state: State, actions: Actions, now: LocalTime, scroll: ScrollState, top: Dp, onSettings: () -> Unit, onMetric: (Metric) -> Unit) = Page(dayTitle(state.date, state.today), scroll, top) {
+fun DayScreen(state: State, actions: Actions, now: LocalTime, scroll: ScrollState, top: Dp, onSettings: () -> Unit, onWorkout: (Workout) -> Unit, onMetric: (Metric) -> Unit) = Page(dayTitle(state.date, state.today), scroll, top) {
     val ink = LocalInk.current
     val key = state.date.toString()
     val today = state.date == state.today
-    DayBar(state, actions, onSettings)
+    DayBar(state, actions, Card.Today(state.date), onSettings)
     Say(if (state.first) "Trayendo tus datos de Google…" else headline(state.book, state.date, state.today), Type.lead, modifier = Modifier.padding(horizontal = EDGE, vertical = 14.dp))
+    remember(state.book, state.today, today) { if (today) strain(state.book, state.today) else null }?.let { Say(it, Type.strong, ink.pen, Modifier.padding(horizontal = EDGE).padding(bottom = 14.dp)) }
     val inside = state.inside[key]
     val night = state.book.night(key)
     val workouts = remember(state.book, key) { state.book.workouts.filter { it.date == key } }
     val minute = if (today) now.hour * 60 + now.minute else null
-    val trace = remember(inside, night, workouts, minute) { Trace(inside ?: Inside(key), night, workouts, minute) }
-    Strip(trace, key)
+    val notes = remember(state.notes, state.date) { marks(state.notes, state.date) }
+    // A cuántos días está el calco: al cambiar de día, sigue a la misma distancia.
+    var back by rememberSaveable { mutableStateOf<Long?>(null) }
+    val ghost = back?.let { state.date.minusDays(it) }
+    LaunchedEffect(ghost) { ghost?.let { actions.peek(listOf(it)) } }
+    val under = ghost?.let { state.inside[it.toString()] }
+    val trace = remember(inside, night, workouts, minute, notes, under) { Trace(inside ?: Inside(key), night, workouts, minute, notes, under) }
+    Strip(trace, key) { NoteBar(it, state.date, notes, actions, if (ghost == null) ({ back = 7 }) else null) }
+    if (ghost != null) GhostBar(ghost, state.date) { g -> back = g?.let { java.time.temporal.ChronoUnit.DAYS.between(it, state.date) } }
     if (trace.pulse.isEmpty()) Say(
         if (inside == null && state.trouble == null) "Trayendo la tira de este día…" else "La pulsera no ha enviado pulso de este día.",
         Type.body, ink.soft, Modifier.padding(horizontal = EDGE, vertical = 8.dp),
     )
-    workouts.forEach { WorkoutRow(it, null) }
+    workouts.forEach { w -> WorkoutRow(w, null) { onWorkout(w) } }
 
     Heading("Movimiento", note = if (today) "hasta ahora" else null)
     Kind.MOVE.rows(state, onMetric, today)
@@ -158,9 +171,9 @@ private fun Legend() {
 }
 
 @Composable
-fun WorkoutRow(w: Workout, date: String?) {
+fun WorkoutRow(w: Workout, date: String?, onOpen: (() -> Unit)? = null) {
     val ink = LocalInk.current
-    Row(Modifier.fillMaxWidth().padding(horizontal = EDGE, vertical = 10.dp).semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().then(if (onOpen == null) Modifier else Modifier.clickable(onClickLabel = "Ver el entreno", onClick = onOpen)).padding(horizontal = EDGE, vertical = 10.dp).semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Say(w.title(), Type.strong)
             Say(listOfNotNull(date, "${clock(w.start)}–${clock(w.end)}").joinToString(" · "), Type.print, ink.soft)
@@ -182,7 +195,7 @@ fun NightScreen(state: State, actions: Actions, scroll: ScrollState, top: Dp, on
     val ink = LocalInk.current
     val key = state.date.toString()
     val night = state.book.night(key)
-    DayBar(state, actions)
+    DayBar(state, actions, if (night != null && night.asleep > 0) Card.Sleep(state.date) else null)
     if (night == null || night.asleep == 0) {
         Say("No hay noche registrada.", Type.lead, modifier = Modifier.padding(horizontal = EDGE).padding(top = 18.dp))
         Say(
@@ -218,11 +231,20 @@ fun NightScreen(state: State, actions: Actions, scroll: ScrollState, top: Dp, on
 private fun Hypnogram(night: Night, inside: Inside?) {
     val ink = LocalInk.current
     val measure = rememberTextMeasurer()
-    val span = (night.end - night.start).coerceAtLeast(1).toFloat()
-    val pulse = remember(night, inside) { inside?.pulse.orEmpty().filter { it.size == 4 && it[0] in night.start..night.end } }
+    val pulse = remember(night, inside) { pulseOf(night, inside) }
     val said = Stage.entries.filter { night.minutes(it) > 0 }.joinToString { "${it.label} ${duration(night.minutes(it))}" }
     val drawn by drawnOnce(night, 1100)
     Canvas(Modifier.fillMaxWidth().height(if (pulse.size > 3) 270.dp else 190.dp).semantics { contentDescription = "Fases del sueño: $said" }) {
+        hypnogram(measure, ink, night, pulse, drawn)
+    }
+    val lowest = pulse.minByOrNull { it[1] }
+    if (lowest != null) Say("La línea es tu pulso. El más bajo, ${lowest[1]} lpm a las ${clock(lowest[0])}.", Type.body, ink.soft, Modifier.padding(horizontal = EDGE).padding(top = 6.dp, bottom = 10.dp))
+}
+
+internal fun pulseOf(night: Night, inside: Inside?) = inside?.pulse.orEmpty().filter { it.size == 4 && it[0] in night.start..night.end }
+
+internal fun DrawScope.hypnogram(measure: TextMeasurer, ink: Ink, night: Night, pulse: List<List<Int>>, drawn: Float) {
+        val span = (night.end - night.start).coerceAtLeast(1).toFloat()
         val top = 0f; val bottom = size.height - 20.dp.toPx()
         grid(ink, top = top, bottom = bottom)
         val left = EDGE.toPx(); val w = size.width - 2 * left
@@ -253,9 +275,6 @@ private fun Hypnogram(night: Night, inside: Inside?) {
             }
             h++
         }
-    }
-    val lowest = pulse.minByOrNull { it[1] }
-    if (lowest != null) Say("La línea es tu pulso. El más bajo, ${lowest[1]} lpm a las ${clock(lowest[0])}.", Type.body, ink.soft, Modifier.padding(horizontal = EDGE).padding(top = 6.dp, bottom = 10.dp))
 }
 
 @Composable
@@ -314,20 +333,26 @@ private fun Rhythm(nights: List<Pair<LocalDate, Night?>>, chosen: LocalDate, onD
 // --- Evolución -----------------------------------------------------------------
 
 @Composable
-fun TrendScreen(state: State, metric: Metric?, onMetric: (Metric?) -> Unit, days: Int, onDays: (Int) -> Unit, scroll: ScrollState, top: Dp, onDay: (LocalDate) -> Unit) = Page(metric?.label ?: "Evolución", scroll, top) {
+fun TrendScreen(state: State, metric: Metric?, onMetric: (Metric?) -> Unit, days: Int, onDays: (Int) -> Unit, scroll: ScrollState, top: Dp, onSheet: (String) -> Unit, onDay: (LocalDate) -> Unit) = Page(metric?.label ?: "Evolución", scroll, top) {
     Say("Evolución", Type.title, modifier = Modifier.padding(horizontal = EDGE).padding(top = 10.dp).semantics { heading() })
     val measured = remember(state.book, state.today) { Metric.entries.filter { m -> state.book.days.isEmpty() || series(state.book, m, state.today, 90).any { it.value != null } } }
     val options = listOf<Pair<Metric?, String>>(null to "Todo") + Metric.entries.filter { it in measured || it == metric }.map { it to it.label }
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 6.dp)) { Choices(options, metric, onMetric) }
     AnimatedContent(metric, transitionSpec = { fadeIn(tween(200, 50)) togetherWith fadeOut(tween(80)) }, label = "medida") { m ->
-        Column { if (m == null) Everything(state, measured, onMetric) else Detail(state, m, days, onDays, onDay) }
+        Column { if (m == null) Everything(state, measured, onSheet, onMetric) else Detail(state, m, days, onDays, { onSheet(sheetOf(it)) }, onDay) }
     }
 }
 
 /** Todas las medidas de un vistazo: un mes en cada línea y, a la derecha, la última semana. */
 @Composable
-private fun Everything(state: State, measured: List<Metric>, onMetric: (Metric) -> Unit) {
+private fun Everything(state: State, measured: List<Metric>, onSheet: (String) -> Unit, onMetric: (Metric) -> Unit) {
     val ink = LocalInk.current
+    if (state.book.days.isNotEmpty()) {
+        Door("Tu semana", "Cómo va y en qué fijarte") { onSheet(WEEK) }
+        Rule()
+        Door("Qué te sienta bien", "Lo que tienen en común tus mejores noches") { onSheet(FINDINGS) }
+        Heading("Medidas")
+    }
     Say("Los últimos 30 días. La cifra es la media de los 7 últimos.", color = ink.soft, modifier = Modifier.padding(horizontal = EDGE, vertical = 8.dp))
     Kind.entries.forEach { kind ->
         val some = measured.filter { it.kind == kind }
@@ -374,7 +399,7 @@ private fun Spark(points: List<Point>, band: Usual?, metric: Metric, modifier: M
 }
 
 @Composable
-private fun ColumnScope.Detail(state: State, metric: Metric, days: Int, onDays: (Int) -> Unit, onDay: (LocalDate) -> Unit) {
+private fun ColumnScope.Detail(state: State, metric: Metric, days: Int, onDays: (Int) -> Unit, onWorkout: (Workout) -> Unit, onDay: (LocalDate) -> Unit) {
     val ink = LocalInk.current
     val points = remember(state.book, metric, days, state.today) { series(state.book, metric, state.today, days) }
     // Lo que se acumula durante el día no cuenta hoy para la media: aún no ha terminado.
@@ -411,7 +436,7 @@ private fun ColumnScope.Detail(state: State, metric: Metric, days: Int, onDays: 
     val workouts = remember(state.book, since) { state.book.workouts.filter { it.date >= since }.asReversed() }
     if (metric.kind == Kind.MOVE && workouts.isNotEmpty()) {
         Heading("Entrenamientos", note = "${workouts.size} · ${duration(workouts.sumOf { it.minutes })}")
-        workouts.take(30).forEachIndexed { i, w -> if (i > 0) Rule(); WorkoutRow(w, shortDate(LocalDate.parse(w.date))) }
+        workouts.take(30).forEachIndexed { i, w -> if (i > 0) Rule(); WorkoutRow(w, shortDate(LocalDate.parse(w.date))) { onWorkout(w) } }
     }
 }
 

@@ -63,6 +63,12 @@ object Sample {
         return Inside(date.toString(), pulse, steps, 1)
     }
 
+    val notes: List<Note> = listOf(
+        Note(today.toString(), 16 * 60 + 20, NoteKind.COFFEE), Note(today.minusDays(1).toString(), 22 * 60, NoteKind.DINNER), Note(today.minusDays(3).toString(), 21 * 60, NoteKind.ALCOHOL),
+    )
+    /** Con notas y las dos últimas semanas por dentro. */
+    fun full() = state().copy(notes = notes, inside = (0L..13).map { today.minusDays(it) }.associate { it.toString() to inside(it, if (it == today) NOW else 1440) })
+
     fun state(date: LocalDate = today) = State(
         connected = true, book = book, today = today, date = date, look = Look.PAPER,
         inside = listOf(today, date).distinct().associate { it.toString() to inside(it, if (it == today) NOW else 1440) },

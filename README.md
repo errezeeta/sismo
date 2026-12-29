@@ -7,6 +7,9 @@ El sismógrafo de tu cuerpo: una app de Android que escribe lo que mide una Fitb
 - **Día.** Pulso, pasos, sueño y entrenamientos en una sola línea de tiempo. La aguja está quieta; se mueve el papel.
 - **Noche.** Fases minuto a minuto, el pulso mientras duermes y a qué hora te acuestas.
 - **Evolución.** Once medidas de un vistazo y cada una en 7, 30 o 90 días.
+- **Tu semana.** Un sismograma con un renglón por día y una sola cosa en la que fijarse.
+- **Qué te sienta bien.** Notas a boli sobre la tira (café, alcohol, estrés…) y lo que tienen en común tus mejores noches. Son coincidencias, no causas.
+- **Widget**, ficha de cada entreno, calco de un día sobre otro e imágenes para compartir.
 - **Lo tuyo.** Cada cifra se compara con la franja en la que caen 6 de cada 10 de tus últimos 30 días, no con la media de nadie.
 
 Uso personal: el servidor solo acepta una cuenta de Google. No es un producto sanitario.

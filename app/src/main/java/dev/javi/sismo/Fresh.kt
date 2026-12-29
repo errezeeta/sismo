@@ -15,6 +15,9 @@ class Fresh(context: Context, params: WorkerParameters) : CoroutineWorker(contex
         try {
             repo.open(LocalDate.now().toString(), {}, {}) ?: repo.history()
         } catch (_: SismoException) {}
+        val app = applicationContext as App
+        Notices.check(app, repo.saved())
+        Widget.refresh(app)
         return Result.success()
     }
 

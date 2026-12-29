@@ -1,5 +1,6 @@
 package dev.javi.sismo.data
 
+import dev.javi.sismo.Note
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -66,9 +67,18 @@ class Repo(val api: Api, private val vault: Vault, private val clock: () -> Long
         return fresh
     }
 
+    /** Lo que has apuntado. Solo está en este móvil. */
+    suspend fun notes(): List<Note> = withContext(Dispatchers.IO) { loadNotes() }
+    suspend fun note(note: Note, on: Boolean): List<Note> = lock.withLock {
+        withContext(Dispatchers.IO) {
+            (loadNotes() - note + if (on) listOf(note) else emptyList()).sortedWith(compareBy({ it.date }, { it.minute })).also { vault.write(NOTES, JSON.encodeToString(it)) }
+        }
+    }
+    private fun loadNotes(): List<Note> = vault.read(NOTES)?.let { JSON.decodeFromString<List<Note>>(it) }.orEmpty()
+
     suspend fun forget() = lock.withLock { withContext(Dispatchers.IO) { vault.clear() } }
 
     private fun load() = vault.read(BOOK)?.let { runCatching { JSON.decodeFromString<Book>(it) }.getOrNull() } ?: Book()
 
-    private companion object { const val BOOK = "book"; const val DAY = 86_400_000L }
+    private companion object { const val BOOK = "book"; const val NOTES = "notes"; const val DAY = 86_400_000L }
 }

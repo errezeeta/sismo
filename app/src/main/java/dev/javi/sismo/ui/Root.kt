@@ -3,7 +3,11 @@ package dev.javi.sismo.ui
 
 import android.app.Activity
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.*
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -46,8 +50,14 @@ import java.time.format.DateTimeFormatter
 
 enum class Tab(val label: String) { DAY("Día"), NIGHT("Noche"), TREND("Evolución") }
 
+/** Hojas que se abren encima de las tres de siempre. */
+const val SETTINGS = "ajustes"
+const val WEEK = "semana"
+const val FINDINGS = "hallazgos"
+fun sheetOf(w: dev.javi.sismo.data.Workout) = "entreno ${w.date} ${w.start}"
+
 @Composable
-fun Root(state: State, actions: Actions, onMorning: (Boolean) -> Unit, first: Tab = Tab.DAY, metric0: Metric? = null, settings0: Boolean = false, clock: () -> LocalDateTime = LocalDateTime::now) {
+fun Root(state: State, actions: Actions, onAlert: (Alert, Boolean) -> Unit, first: Tab = Tab.DAY, metric0: Metric? = null, sheet0: String? = null, clock: () -> LocalDateTime = LocalDateTime::now) {
     val pager = rememberPagerState(first.ordinal) { Tab.entries.size }
     val tab = Tab.entries[pager.targetPage]
     val scope = rememberCoroutineScope()
@@ -55,13 +65,13 @@ fun Root(state: State, actions: Actions, onMorning: (Boolean) -> Unit, first: Ta
     // De qué hoja se llegó a una medida, para volver a ella.
     var origin by rememberSaveable { mutableStateOf<Tab?>(null) }
     var days by rememberSaveable { mutableIntStateOf(30) }
-    var settings by rememberSaveable { mutableStateOf(settings0) }
+    var sheet by rememberSaveable { mutableStateOf(sheet0) }
     val scrolls = Tab.entries.map { rememberScrollState() }
     fun go(to: Tab) = scope.launch { pager.animateScrollToPage(to.ordinal, animationSpec = spring(dampingRatio = 1f, stiffness = 380f)) }
     fun open(m: Metric, from: Tab) { metric = m; origin = from; scope.launch { scrolls[Tab.TREND.ordinal].scrollTo(0) }; go(Tab.TREND) }
 
     val dark = when (state.look) { Look.AUTO -> isSystemInDarkTheme(); Look.PAPER -> false; Look.NIGHT -> true }
-    val sheets = state.connected == true && !settings
+    val sheets = state.connected == true && sheet == null
     // La noche se imprime siempre en papel oscuro.
     val night = dark || sheets && tab == Tab.NIGHT
     val view = LocalView.current
@@ -78,7 +88,23 @@ fun Root(state: State, actions: Actions, onMorning: (Boolean) -> Unit, first: Ta
             when {
                 state.connected == null -> Unit
                 state.connected == false -> Welcome(actions)
-                settings -> { BackHandler { settings = false }; SettingsScreen(state, actions, onMorning, now, bar) { settings = false } }
+                sheet != null -> {
+                    val close = { sheet = null }
+                    BackHandler(onBack = close)
+                    fun day(d: LocalDate) { actions.show(d); sheet = null; go(Tab.DAY) }
+                    AnimatedContent(sheet, transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(90)) }, label = "hoja") { open ->
+                        when (open) {
+                            null -> Unit
+                            SETTINGS -> SettingsScreen(state, actions, onAlert, now, bar, close)
+                            WEEK -> WeekScreen(state, actions, now.toLocalTime(), bar, close, ::day)
+                            FINDINGS -> FindingsScreen(state, bar, close)
+                            else -> {
+                                val w = state.book.workouts.firstOrNull { sheetOf(it) == open }
+                                if (w == null) LaunchedEffect(open) { sheet = null } else key(open) { WorkoutScreen(state, w, actions, bar, close) { sheet = sheetOf(it) } }
+                            }
+                        }
+                    }
+                }
                 else -> {
                     BackHandler(tab != Tab.DAY) {
                         if (tab == Tab.TREND && metric != null && origin == null) metric = null else { go(origin.takeIf { tab == Tab.TREND } ?: Tab.DAY); origin = null }
@@ -97,9 +123,9 @@ fun Root(state: State, actions: Actions, onMorning: (Boolean) -> Unit, first: Ta
                                         indicator = { Refreshing(state.busy, { pull.distanceFraction }, Modifier.align(Alignment.TopCenter).padding(top = top)) },
                                     ) {
                                         when (t) {
-                                            Tab.DAY -> DayScreen(state, actions, now.toLocalTime(), scroll, top, { settings = true }) { open(it, t) }
+                                            Tab.DAY -> DayScreen(state, actions, now.toLocalTime(), scroll, top, { sheet = SETTINGS }, { sheet = sheetOf(it) }) { open(it, t) }
                                             Tab.NIGHT -> NightScreen(state, actions, scroll, top) { open(it, t) }
-                                            Tab.TREND -> TrendScreen(state, metric, { metric = it; origin = null }, days, { days = it }, scroll, top) { actions.show(it); go(if (metric == Metric.SLEEP) Tab.NIGHT else Tab.DAY) }
+                                            Tab.TREND -> TrendScreen(state, metric, { metric = it; origin = null }, days, { days = it }, scroll, top, { sheet = it }) { actions.show(it); go(if (metric == Metric.SLEEP) Tab.NIGHT else Tab.DAY) }
                                         }
                                     }
                                 }
@@ -217,7 +243,7 @@ private fun Welcome(actions: Actions) {
 // --- Ajustes ----------------------------------------------------------------------
 
 @Composable
-private fun SettingsScreen(state: State, actions: Actions, onMorning: (Boolean) -> Unit, now: LocalDateTime, top: Dp, onBack: () -> Unit) = Page("Ajustes", top = top) {
+private fun SettingsScreen(state: State, actions: Actions, onAlert: (Alert, Boolean) -> Unit, now: LocalDateTime, top: Dp, onBack: () -> Unit) = Page("Ajustes", top = top) {
     val ink = LocalInk.current
     Row(Modifier.padding(top = 6.dp, start = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver", tint = ink.ink) }
@@ -254,18 +280,22 @@ private fun SettingsScreen(state: State, actions: Actions, onMorning: (Boolean) 
     }
     Heading("Papel")
     Choices(listOf(Look.AUTO to "Según el móvil", Look.PAPER to "Claro", Look.NIGHT to "Oscuro"), state.look, actions::look, Modifier.padding(horizontal = 10.dp))
-    Heading("Aviso de la mañana")
-    Row(Modifier.fillMaxWidth().clickable(role = Role.Switch) { onMorning(!state.morning) }.padding(horizontal = EDGE, vertical = 4.dp).semantics(mergeDescendants = true) { toggleableState = if (state.morning) androidx.compose.ui.state.ToggleableState.On else androidx.compose.ui.state.ToggleableState.Off }, verticalAlignment = Alignment.CenterVertically) {
-        Say("Cómo has dormido, en una frase, un rato después de despertarte.", modifier = Modifier.weight(1f).padding(end = 16.dp))
-        Switch(state.morning, null, colors = SwitchDefaults.colors(checkedTrackColor = ink.pen, checkedThumbColor = ink.onPen, uncheckedTrackColor = ink.fine, uncheckedThumbColor = ink.soft, uncheckedBorderColor = ink.soft))
+    Heading("Avisos")
+    Alert.entries.forEachIndexed { i, a ->
+        val on = a in state.alerts
+        if (i > 0) Rule()
+        Row(Modifier.fillMaxWidth().clickable(role = Role.Switch) { onAlert(a, !on) }.padding(horizontal = EDGE, vertical = 10.dp).semantics(mergeDescendants = true) { toggleableState = if (on) androidx.compose.ui.state.ToggleableState.On else androidx.compose.ui.state.ToggleableState.Off }, verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).padding(end = 16.dp)) { Say(a.label, Type.strong); Say(a.about, color = ink.soft) }
+            Switch(on, null, colors = SwitchDefaults.colors(checkedTrackColor = ink.pen, checkedThumbColor = ink.onPen, uncheckedTrackColor = ink.fine, uncheckedThumbColor = ink.soft, uncheckedBorderColor = ink.soft))
+        }
     }
     Heading("Sismo ${BuildConfig.VERSION_NAME}")
     Column(Modifier.padding(horizontal = EDGE), Arrangement.spacedBy(12.dp)) {
         if (state.release != null && state.progress == null) Action("Actualizar a la ${state.release.version}", actions::update)
         else Say(state.progress?.let { "Descargando… ${(it * 100).toInt()} %" } ?: "No hay ninguna versión nueva.")
-        Say("Tus datos se guardan cifrados en este móvil. No es un producto sanitario: si algo te preocupa, consulta a un médico.", color = ink.soft)
+        Say("Tus datos y tus notas se guardan cifrados en este móvil. Las notas no están en ningún otro sitio: si desinstalas Sismo, se pierden. No es un producto sanitario: si algo te preocupa, consulta a un médico.", color = ink.soft)
         var sure by remember { mutableStateOf(false) }
-        Action(if (sure) "Sí, borrar los datos de este móvil" else "Desconectar", { if (sure) actions.disconnect() else sure = true }, filled = sure)
+        Action(if (sure) if (state.notes.isEmpty()) "Sí, borrar los datos de este móvil" else "Sí, borrar los datos y mis ${state.notes.size} notas" else "Desconectar", { if (sure) actions.disconnect() else sure = true }, filled = sure)
     }
 }
 

@@ -4,7 +4,6 @@ import android.Manifest
 import android.app.Application
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
@@ -39,8 +38,9 @@ class MainActivity : ComponentActivity() {
         setContent {
             val state by model.state.collectAsStateWithLifecycle()
             LaunchedEffect(state.open) { state.open?.let { model.opened(); browse(it) } }
+            LaunchedEffect(state.picture) { state.picture?.let { model.shared(); send(it) } }
             LaunchedEffect(state.apk) { state.apk?.let { model.installing(); install(it) } }
-            Root(state, model, onMorning = ::morning)
+            Root(state, model, onAlert = ::alert)
         }
     }
 
@@ -61,13 +61,21 @@ class MainActivity : ComponentActivity() {
             .onFailure { model.say("No se ha podido abrir el navegador.") }
     }
 
+    private var asking: Alert? = null
     private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
-        if (ok) model.morning(true) else model.say("Sin permiso de notificaciones no hay aviso. Actívalo en los ajustes de Android.")
+        if (ok) asking?.let { model.alert(it, true) } else model.say("Sin permiso de notificaciones no hay aviso. Actívalo en los ajustes de Android.")
     }
 
-    private fun morning(on: Boolean) {
-        if (!on || Build.VERSION.SDK_INT < 33 || Morning.allowed(this)) model.morning(on)
-        else askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+    private fun alert(a: Alert, on: Boolean) {
+        if (!on || Notices.allowed(this)) model.alert(a, on)
+        else { asking = a; askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS) }
+    }
+
+    private fun send(image: File) {
+        val uri = FileProvider.getUriForFile(this, "$packageName.files", image)
+        val send = Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        send.clipData = android.content.ClipData.newRawUri(null, uri)
+        startActivity(Intent.createChooser(send, null))
     }
 
     private fun install(apk: File) {
