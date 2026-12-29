@@ -55,7 +55,7 @@ jobs:
           secrets_update_strategy: merge
           env_vars: |-
             GOOGLE_OAUTH_CLIENT_ID=${{ vars.GOOGLE_OAUTH_CLIENT_ID }}
-            GOOGLE_ALLOWED_EMAIL=${{ vars.GOOGLE_ALLOWED_EMAIL }}
+            GOOGLE_ALLOWED_EMAIL=${{ secrets.GOOGLE_ALLOWED_EMAIL }}
             GOOGLE_CLOUD_PROJECT=${{ vars.GCP_PROJECT_ID }}
             GOOGLE_REFRESH_TOKEN_SECRET_NAME=fitbit-air-google-refresh-token
           secrets: |-
