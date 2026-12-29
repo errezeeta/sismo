@@ -205,7 +205,7 @@ class Model(app: Application) : AndroidViewModel(app), Actions {
     }
 
     override fun goal(steps: Int) { prefs.goal = steps; _state.update { it.copy(goal = steps) } }
-    override fun look(look: Look) { prefs.look = look; _state.update { it.copy(look = look) } }
+    override fun look(look: Look) { prefs.look = look; _state.update { it.copy(look = look) }; viewModelScope.launch { Widget.refresh(app) } }
     fun alert(a: Alert, on: Boolean) {
         prefs.turn(a, on)
         if (a == Alert.MORNING) Morning.schedule(app, on)

@@ -131,7 +131,7 @@ class GestureTest {
         val asked = mutableListOf<LocalDate>()
         rule.setContent { Root(Sample.full(), object : Actions { override fun peek(dates: List<LocalDate>) { asked += dates } }, { _, _ -> }, clock = ::clockAt) }
         rule.waitForIdle(); rule.onNodeWithText("Calcar otro día").performClick(); rule.waitForIdle()
-        assertEquals(listOf(Sample.today.minusDays(7)), asked); rule.onNodeWithText("calco:", substring = true, useUnmergedTree = true)
+        assertEquals(listOf(Sample.today.minusDays(7)), asked); rule.onNodeWithText("calco: ", substring = true, useUnmergedTree = true).assertExists()
         rule.onRoot().captureRoboImage(File(System.getenv("SISMO_SHOTS") ?: "build/shots", "calco.png").path)
         rule.onNodeWithText("Quitar").performClick(); rule.waitForIdle(); rule.onNodeWithText("Calcar otro día").assertExists()
     }
