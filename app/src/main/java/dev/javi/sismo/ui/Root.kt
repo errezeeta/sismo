@@ -81,7 +81,11 @@ fun Root(state: State, actions: Actions, onMorning: (Boolean) -> Unit, first: Ta
                     }
                 }
             }
-            SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 76.dp)) { Snackbar(it, shape = androidx.compose.ui.graphics.RectangleShape, containerColor = ink.ink, contentColor = ink.paper) }
+            // Con pestañas, justo encima de ellas; sin ellas, arriba, para no tapar los botones.
+            val tabs = state.connected == true && !settings
+            SnackbarHost(snack, if (tabs) Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 76.dp) else Modifier.align(Alignment.TopCenter).statusBarsPadding()) {
+                Box(Modifier.padding(16.dp).fillMaxWidth().background(ink.ink).padding(16.dp)) { Say(it.visuals.message, Type.body, ink.paper) }
+            }
         }
     }
 }

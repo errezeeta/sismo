@@ -81,6 +81,14 @@ class GestureTest {
         rule.onNodeWithText("Ver el día").performScrollTo().performClick()
         assertNotNull(shown); assertTrue(shown!! < Sample.today)
     }
+    @Test fun aNoticeNeverCoversTheConnectButton() {
+        val state = dev.javi.sismo.State(connected = false, message = "No se ha podido terminar la conexión.")
+        rule.setContent { Root(state, object : Actions {}, {}, Tab.DAY, Metric.STEPS, clock = ::clockAt) }
+        rule.waitForIdle()
+        val notice = rule.onNodeWithText("No se ha podido", substring = true).getUnclippedBoundsInRoot()
+        val button = rule.onNodeWithText("Conectar con Google").getUnclippedBoundsInRoot()
+        assertTrue(notice.bottom < button.top)
+    }
     @Test fun theChosenMetricIsInSight() {
         rule.setContent { Root(Sample.state(), object : Actions {}, {}, Tab.TREND, Metric.VO2, clock = ::clockAt) }
         rule.waitForIdle(); rule.onNodeWithText("VO₂ máx.").assertIsDisplayed()
