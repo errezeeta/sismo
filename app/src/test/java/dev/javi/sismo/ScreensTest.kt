@@ -23,7 +23,7 @@ private fun clockAt() = Sample.today.atTime(17, 40)
 @RunWith(ParameterizedRobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w393dp-h852dp-xhdpi", application = android.app.Application::class)
 class ShotsTest(private val name: String, private val case: Case) {
-    class Case(val state: State, val tab: Tab = Tab.DAY, val metric: Metric = Metric.STEPS, val settings: Boolean = false, val down: Int = 0)
+    class Case(val state: State, val tab: Tab = Tab.DAY, val metric: Metric? = null, val settings: Boolean = false, val down: Int = 0)
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
 
     @Test fun shot() {
@@ -40,7 +40,7 @@ class ShotsTest(private val name: String, private val case: Case) {
             return listOf(
                 "entrada" to Case(State(connected = false, look = Look.PAPER)), "dia" to Case(s), "dia_abajo" to Case(s, down = 1), "dia_oscuro" to Case(s.copy(look = Look.NIGHT)),
                 "dia_deporte" to Case(Sample.state(yesterday)), "dia_vacio" to Case(State(connected = true, today = Sample.today, look = Look.PAPER)),
-                "noche" to Case(s, Tab.NIGHT), "noche_abajo" to Case(s, Tab.NIGHT, down = 2), "evolucion" to Case(s, Tab.TREND), "evolucion_pulso" to Case(s, Tab.TREND, Metric.REST),
+                "noche" to Case(s, Tab.NIGHT), "noche_abajo" to Case(s, Tab.NIGHT, down = 2), "todo" to Case(s, Tab.TREND), "todo_abajo" to Case(s, Tab.TREND, down = 1), "evolucion" to Case(s, Tab.TREND, Metric.STEPS), "evolucion_pulso" to Case(s, Tab.TREND, Metric.REST),
                 "evolucion_oscuro" to Case(s.copy(look = Look.NIGHT), Tab.TREND, Metric.HRV), "ajustes" to Case(s, settings = true), "ajustes_abajo" to Case(s, settings = true, down = 1),
                 "caducado" to Case(s.copy(trouble = Trouble.EXPIRED)), "version" to Case(s.copy(release = Release("1.1.0", "", "", 1, ""))),
             ).map { arrayOf(it.first, it.second) }
@@ -91,7 +91,31 @@ class GestureTest {
     }
     @Test fun theChosenMetricIsInSight() {
         rule.setContent { Root(Sample.state(), object : Actions {}, {}, Tab.TREND, Metric.VO2, clock = ::clockAt) }
-        rule.waitForIdle(); rule.onNodeWithText("VO₂ máx.").assertIsDisplayed()
+        rule.waitForIdle(); rule.onNode(hasText("VO₂ máx.") and isSelected()).assertIsDisplayed()
+    }
+    @Test fun swipingTurnsTheSheetAndTheTabTakesYouBack() {
+        rule.setContent { Root(Sample.state(), object : Actions {}, {}, clock = ::clockAt) }
+        rule.waitForIdle()
+        rule.onRoot().performTouchInput { swipe(androidx.compose.ui.geometry.Offset(width * .9f, 130f), androidx.compose.ui.geometry.Offset(width * .1f, 130f), 200) }; rule.waitForIdle()
+        rule.onNodeWithText("Noche").assertIsSelected()
+        rule.onNodeWithText("Día").performClick(); rule.waitForIdle(); rule.onNodeWithText("Día").assertIsSelected()
+    }
+    @Test fun theSheetNextDoorDoesNotDragYouAway() {
+        rule.setContent { Root(Sample.state(), object : Actions {}, {}, Tab.NIGHT, Metric.VO2, clock = ::clockAt) }
+        rule.waitForIdle(); rule.onNodeWithText("Noche").assertIsSelected(); rule.onNodeWithText("Mientras dormías").assertExists()
+    }
+    @Test fun aMomentTakesThePaperThere() {
+        rule.setContent { Root(Sample.state(), object : Actions {}, {}, clock = ::clockAt) }
+        rule.waitForIdle(); val before = minute()
+        rule.onNodeWithText("Despertar").performScrollTo().performClick(); rule.waitForIdle()
+        assertEquals(Sample.book.night(Sample.today.toString())!!.end.toFloat(), minute(), 1f); assertTrue(minute() < before)
+    }
+    @Test fun twoFingersShowMoreOfTheDayWithoutLosingTheHour() {
+        rule.setContent { Root(Sample.state(), object : Actions {}, {}, clock = ::clockAt) }
+        rule.waitForIdle(); val before = minute()
+        strip.performTouchInput { pinch(center.copy(x = 60f), center.copy(x = center.x - 30f), center.copy(x = width - 60f), center.copy(x = center.x + 30f)) }; rule.waitForIdle()
+        assertEquals(before, minute(), 25f)
+        rule.onNodeWithText("Día").assertIsSelected()
     }
     @Test fun expiredPermissionIsOneTapAway() {
         var asked = 0

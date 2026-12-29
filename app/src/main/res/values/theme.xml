@@ -1,5 +1,5 @@
 <resources>
-    <color name="paper">#FFEDEA</color>
+    <color name="paper">#FFF9E6</color>
     <style name="Theme.Sismo" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/paper</item>
         <item name="android:statusBarColor">@android:color/transparent</item>

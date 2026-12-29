@@ -144,6 +144,18 @@ fun change(book: Book, metric: Metric, end: LocalDate, days: Int): String? {
     return "$amount ${if (diff > 0) "más" else "menos"} de media que en los $days días anteriores."
 }
 
+/** Un punto del día al que merece la pena ir. */
+data class Moment(val label: String, val minute: Int, val value: String = "")
+
+fun moments(pulse: List<List<Int>>, steps: List<List<Int>>, night: Night?, workouts: List<Workout>, now: Int?): List<Moment> = buildList {
+    val until = now ?: 1440
+    night?.takeIf { it.end in 0..until }?.let { add(Moment("Despertar", it.end)) }
+    pulse.minByOrNull { it[1] }?.let { add(Moment("Pulso mínimo", it[0] + 2, "${it[1]} lpm")) }
+    workouts.filter { it.start in 0..until }.forEach { add(Moment(it.title(), (it.start + it.end) / 2, duration(it.minutes))) }
+    pulse.maxByOrNull { it[1] }?.let { add(Moment("Pulso máximo", it[0] + 2, "${it[1]} lpm")) }
+    steps.maxByOrNull { it[1] }?.takeIf { it[1] >= 300 }?.let { add(Moment("Más pasos", it[0] + 7, number(it[1].toDouble()))) }
+}.filter { it.minute <= (now ?: 1440) }.sortedBy { it.minute } + listOfNotNull(now?.let { Moment("Ahora", it) })
+
 enum class Stage(val key: String, val label: String) { AWAKE("AWAKE", "Despierto"), REM("REM", "REM"), LIGHT("LIGHT", "Ligero"), DEEP("DEEP", "Profundo") }
 fun stageOf(key: String): Stage = when (key) {
     "DEEP" -> Stage.DEEP

@@ -6,7 +6,7 @@ El sismógrafo de tu cuerpo: una app de Android que escribe lo que mide una Fitb
 
 - **Día.** Pulso, pasos, sueño y entrenamientos en una sola línea de tiempo. La aguja está quieta; se mueve el papel.
 - **Noche.** Fases minuto a minuto, el pulso mientras duermes y a qué hora te acuestas.
-- **Evolución.** Once medidas en 7, 30 o 90 días.
+- **Evolución.** Once medidas de un vistazo y cada una en 7, 30 o 90 días.
 - **Lo tuyo.** Cada cifra se compara con la franja en la que caen 6 de cada 10 de tus últimos 30 días, no con la media de nadie.
 
 Uso personal: el servidor solo acepta una cuenta de Google. No es un producto sanitario.
@@ -34,8 +34,6 @@ SISMO_SHOTS=/tmp/capturas ./gradlew testDebugUnitTest   # y guarda las pantallas
 python -m unittest discover -s server/tests        # servidor
 ```
 
-`git tag -a vX.Y.Z` y `git push` del tag publican el APK firmado; la app lo ofrece sola. El servidor se despliega a mano con *Deploy server*. Los permisos de Google Cloud están atados a un repositorio: para desplegar desde este hay que pasar antes `server/scripts/setup_gcp_wif.sh` y copiar las variables.
-
-En marcha está desplegado, desde el repositorio anterior, un servidor con estas mismas rutas y además las de la app antigua. Cuando nadie use ya esa app, este lo sustituye.
+`git tag -a vX.Y.Z` y `git push` del tag publican el APK firmado; la app lo ofrece sola. El servidor se despliega a mano con *Deploy server*. Los permisos de Google Cloud están atados a la rama `main` de este repositorio.
 
 Letras: Bricolage Grotesque y Martian Mono, con licencia OFL (`licenses/`).

@@ -3,12 +3,19 @@ package dev.javi.sismo.ui
 import androidx.compose.animation.core.*
 import androidx.compose.animation.splineBasedDecay
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -17,6 +24,8 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -32,7 +41,7 @@ import kotlin.math.roundToInt
 
 /** Lo que sale en la tira de un día, ya preparado para dibujar. */
 @Immutable
-class Trace(val inside: Inside, val night: Night?, val workouts: List<Workout>, private val now: Int?) {
+class Trace(val inside: Inside, val night: Night?, val workouts: List<Workout>, val now: Int?) {
     val from = minOf(0, night?.start ?: 0)
     val until = now ?: 1440
     val pulse = inside.pulse.filter { it.size == 4 && it[0] in from - 30..until }
@@ -65,7 +74,8 @@ fun Strip(trace: Trace, key: Any, modifier: Modifier = Modifier) {
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val measure = rememberTextMeasurer()
-    val scale = with(density) { 1.25.dp.toPx() } // por minuto
+    var zoom by rememberSaveable { mutableFloatStateOf(1f) }
+    val scale = with(density) { 1.25.dp.toPx() } * zoom // por minuto
     val start = trace.opening
     val at = remember(key) { Animatable(maxOf(trace.from, start - 300).toFloat()) }
     // Los límites van aparte: si llega más día, el papel crece y la aguja sigue donde estaba.
@@ -76,10 +86,31 @@ fun Strip(trace: Trace, key: Any, modifier: Modifier = Modifier) {
     LaunchedEffect(hour) { if (held) haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick) }
     val decay = remember(density) { splineBasedDecay<Float>(density) }
 
+    fun go(minute: Float) = scope.launch {
+        at.animateTo(minute.coerceIn(trace.from.toFloat(), trace.until.toFloat()), tween(650, easing = CubicBezierEasing(.3f, 0f, .15f, 1f)))
+        haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+    }
+    val under = trace.pulseAt(at.value.roundToInt())
+    val beat = heartbeat(under?.get(1), key)
+
     Column(modifier) {
         Readout(trace, at.value.roundToInt())
+        Box {
         Canvas(
             Modifier.fillMaxWidth().height(286.dp)
+                // Dos dedos: del día entero a un rato concreto.
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        awaitFirstDown(false, PointerEventPass.Initial)
+                        do {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            if (event.changes.count { it.pressed } >= 2) {
+                                zoom = (zoom * event.calculateZoom()).coerceIn(.24f, 3f)
+                                event.changes.forEach { it.consume() }
+                            }
+                        } while (event.changes.any { it.pressed })
+                    }
+                }
                 .draggable(
                     rememberDraggableState { dx -> scope.launch { at.snapTo(at.value - dx / scale) } }, Orientation.Horizontal,
                     onDragStarted = { held = true },
@@ -103,8 +134,9 @@ fun Strip(trace: Trace, key: Any, modifier: Modifier = Modifier) {
             holes(ink, shift, 11.dp.toPx()); holes(ink, shift, size.height - 11.dp.toPx())
             paint(trace, ink, scale, shift, top, bottom)
             val first = Math.floorDiv(((shift / scale).toInt()), 60) - 1
+            val every = when { zoom > .62f -> 1; zoom > .32f -> 2; else -> 4 }
             for (h in first..first + (size.width / scale / 60).toInt() + 3) {
-                if (h * 60 < trace.from - 60 || h > 24) continue
+                if (h * 60 < trace.from - 60 || h > 24 || Math.floorMod(h, every) != 0) continue
                 val x = h * 60 * scale - shift
                 put(measure, clock(h * 60), Offset(x + 4.dp.toPx(), top + 3.dp.toPx()), Type.print.copy(color = ink.soft))
             }
@@ -116,12 +148,32 @@ fun Strip(trace: Trace, key: Any, modifier: Modifier = Modifier) {
             // La aguja
             val x = size.width / 2
             drawLine(ink.pen, Offset(x, top), Offset(x, bottom), 1.5.dp.toPx())
-            trace.pulseAt(at.value.roundToInt())?.let { p ->
-                val y = yOf(p[1].toFloat(), trace, top, bottom)
-                drawCircle(ink.paper, 8.dp.toPx(), Offset(x, y)); drawCircle(ink.pen, 5.5.dp.toPx(), Offset(x, y))
+        }
+        // Aparte, para que latir no obligue a repintar la tira.
+        if (under != null) Canvas(Modifier.matchParentSize().graphicsLayer().clearAndSetSemantics {}) {
+            val c = Offset(size.width / 2, yOf(under[1].toFloat(), trace, 22.dp.toPx(), size.height - 22.dp.toPx()))
+            drawCircle(ink.pen, (7 + 13 * beat.value).dp.toPx(), c, alpha = .26f * beat.value)
+            drawCircle(ink.paper, 8.dp.toPx(), c); drawCircle(ink.pen, (5.5f + 1.8f * beat.value).dp.toPx(), c)
+        }
+        }
+        Whole(trace, at.value) { go(it) }
+        val places = remember(trace) { moments(trace.pulse.filter { it[0] >= trace.from }, trace.steps, trace.night, trace.workouts, trace.now) }
+        if (places.size > 1) Moments(places, at.value.roundToInt()) { go(it.toFloat()) }
+    }
+}
+
+/** Atajos: tocas uno y el papel viaja hasta allí. */
+@Composable
+private fun Moments(places: List<Moment>, at: Int, go: (Int) -> Unit) {
+    val ink = LocalInk.current
+    Row(Modifier.fillMaxWidth().padding(top = 8.dp).horizontalScroll(rememberScrollState()).padding(horizontal = EDGE - 10.dp)) {
+        places.forEach { m ->
+            val here = abs(m.minute - at) <= 3
+            Column(Modifier.heightIn(min = 48.dp).clickable(onClickLabel = "Ir a esa hora", role = Role.Button) { go(m.minute) }.padding(horizontal = 10.dp, vertical = 6.dp).semantics(mergeDescendants = true) {}) {
+                Say(m.label, Type.strong, if (here) ink.pen else ink.ink)
+                Say(listOf(clock(m.minute), m.value).filter { it.isNotEmpty() }.joinToString(" · "), Type.print, ink.soft)
             }
         }
-        Whole(trace, at.value) { m -> scope.launch { at.animateTo(m.coerceIn(trace.from.toFloat(), trace.until.toFloat()), tween(450)) } }
     }
 }
 

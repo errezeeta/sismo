@@ -1,8 +1,6 @@
 @file:OptIn(ExperimentalTextApi::class)
 package dev.javi.sismo.ui
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -17,7 +15,7 @@ import dev.javi.sismo.Kind
 import dev.javi.sismo.R
 import dev.javi.sismo.Stage
 
-/** Tinta sobre papel de electrocardiograma. De noche, el mismo papel en negativo. */
+/** Tinta sobre papel milimetrado color crema. De noche, el mismo papel en negativo. */
 @Immutable
 data class Ink(
     val night: Boolean,
@@ -37,11 +35,11 @@ data class Ink(
 }
 
 val Paper = Ink(
-    false, Color(0xFFFFEDEA), Color(0xFFFBDAD5), Color(0xFFF2B5AD), Color(0xFF1C1738), Color(0xFF655978),
+    false, Color(0xFFFFF9E6), Color(0xFFF9ECCF), Color(0xFFF0CDA6), Color(0xFF1C1738), Color(0xFF655978),
     Color(0xFFC91F3A), Color.White, Color(0xFF4F45C9), Color(0xFF08704F),
 )
 val Carbon = Ink(
-    true, Color(0xFF14112C), Color(0xFF1F1B40), Color(0xFF332D61), Color(0xFFFFE6E1), Color(0xFFABA3CE),
+    true, Color(0xFF14112C), Color(0xFF1F1B40), Color(0xFF332D61), Color(0xFFFFF3DA), Color(0xFFABA3CE),
     Color(0xFFFF7A70), Color(0xFF14112C), Color(0xFFA197FF), Color(0xFF5AD6A8),
 )
 val LocalInk = staticCompositionLocalOf { Paper }
@@ -72,12 +70,9 @@ object Type {
 @Composable
 fun Inked(night: Boolean, content: @Composable () -> Unit) {
     val target = if (night) Carbon else Paper
-    // El papel vira de uno a otro; el resto de la tinta cambia con él.
-    val paper by animateColorAsState(target.paper, tween(420), label = "papel")
-    val ink = target.copy(paper = paper)
     val scheme = (if (night) darkColorScheme() else lightColorScheme()).copy(
         primary = target.pen, onPrimary = target.onPen, background = target.paper, surface = target.paper, onSurface = target.ink, onBackground = target.ink,
         surfaceContainerHigh = target.fine, onSurfaceVariant = target.soft,
     )
-    MaterialTheme(scheme) { CompositionLocalProvider(LocalInk provides ink, content = content) }
+    MaterialTheme(scheme) { CompositionLocalProvider(LocalInk provides target, content = content) }
 }

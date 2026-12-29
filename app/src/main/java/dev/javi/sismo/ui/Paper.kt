@@ -21,6 +21,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -112,14 +114,17 @@ fun Action(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, fil
 @Composable
 fun <T> Choices(options: List<Pair<T, String>>, chosen: T, onChoose: (T) -> Unit, modifier: Modifier = Modifier) {
     val ink = LocalInk.current
+    val haptic = LocalHapticFeedback.current
+    val seen = LocalSeen.current
     Row(modifier, Arrangement.spacedBy(4.dp)) {
         options.forEach { (value, label) ->
             val on = value == chosen
             val view = remember { BringIntoViewRequester() }
-            // Tras el primer dibujo: antes, la fila aún no sabe cuánto mide.
-            LaunchedEffect(on) { if (on) { withFrameNanos {}; withFrameNanos {}; view.bringIntoView() } }
+            // Tras el primer dibujo: antes, la fila aún no sabe cuánto mide. Y solo en la hoja
+            // que se mira: desde la de al lado arrastraría también las pestañas.
+            LaunchedEffect(on, seen) { if (on && seen) { withFrameNanos {}; withFrameNanos {}; view.bringIntoView() } }
             Column(
-                Modifier.bringIntoViewRequester(view).heightIn(min = 48.dp).clickable(role = Role.RadioButton) { onChoose(value) }.semantics { this[androidx.compose.ui.semantics.SemanticsProperties.Selected] = on }
+                Modifier.bringIntoViewRequester(view).heightIn(min = 48.dp).clickable(role = Role.RadioButton) { if (!on) haptic.performHapticFeedback(HapticFeedbackType.SegmentTick); onChoose(value) }.semantics { this[androidx.compose.ui.semantics.SemanticsProperties.Selected] = on }
                     .padding(horizontal = 10.dp).width(IntrinsicSize.Max),
                 Arrangement.Center,
             ) {

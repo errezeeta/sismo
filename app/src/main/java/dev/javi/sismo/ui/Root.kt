@@ -3,87 +3,119 @@ package dev.javi.sismo.ui
 
 import android.app.Activity
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.*
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import dev.javi.sismo.*
 import dev.javi.sismo.State
 import dev.javi.sismo.data.Trouble
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.abs
 import java.time.*
 import java.time.format.DateTimeFormatter
 
 enum class Tab(val label: String) { DAY("Día"), NIGHT("Noche"), TREND("Evolución") }
 
 @Composable
-fun Root(state: State, actions: Actions, onMorning: (Boolean) -> Unit, first: Tab = Tab.DAY, metric0: Metric = Metric.STEPS, settings0: Boolean = false, clock: () -> LocalDateTime = LocalDateTime::now) {
-    var tab by rememberSaveable { mutableStateOf(first) }
+fun Root(state: State, actions: Actions, onMorning: (Boolean) -> Unit, first: Tab = Tab.DAY, metric0: Metric? = null, settings0: Boolean = false, clock: () -> LocalDateTime = LocalDateTime::now) {
+    val pager = rememberPagerState(first.ordinal) { Tab.entries.size }
+    val tab = Tab.entries[pager.targetPage]
+    val scope = rememberCoroutineScope()
     var metric by rememberSaveable { mutableStateOf(metric0) }
+    // De qué hoja se llegó a una medida, para volver a ella.
+    var origin by rememberSaveable { mutableStateOf<Tab?>(null) }
     var days by rememberSaveable { mutableIntStateOf(30) }
     var settings by rememberSaveable { mutableStateOf(settings0) }
+    val scrolls = Tab.entries.map { rememberScrollState() }
+    fun go(to: Tab) = scope.launch { pager.animateScrollToPage(to.ordinal, animationSpec = spring(dampingRatio = 1f, stiffness = 380f)) }
+    fun open(m: Metric, from: Tab) { metric = m; origin = from; scope.launch { scrolls[Tab.TREND.ordinal].scrollTo(0) }; go(Tab.TREND) }
+
     val dark = when (state.look) { Look.AUTO -> isSystemInDarkTheme(); Look.PAPER -> false; Look.NIGHT -> true }
+    val sheets = state.connected == true && !settings
     // La noche se imprime siempre en papel oscuro.
-    val night = dark || state.connected == true && tab == Tab.NIGHT && !settings
+    val night = dark || sheets && tab == Tab.NIGHT
     val view = LocalView.current
     LaunchedEffect(night) {
         (view.context as? Activity)?.window?.let { w -> WindowCompat.getInsetsController(w, view).run { isAppearanceLightStatusBars = !night; isAppearanceLightNavigationBars = !night } }
     }
     val now by produceState(clock()) { while (true) { delay(60_000); value = clock() } }
+    val bar = WindowInsets.statusBars.union(WindowInsets.displayCutout).asPaddingValues().calculateTopPadding()
     Inked(night) {
         val ink = LocalInk.current
         val snack = remember { SnackbarHostState() }
         LaunchedEffect(state.message) { state.message?.let { snack.showSnackbar(it); actions.read() } }
         Box(Modifier.fillMaxSize().background(ink.paper)) {
-            Box(Modifier.fillMaxSize().statusBarsPadding().displayCutoutPadding()) {
-                when {
-                    state.connected == null -> Unit
-                    state.connected == false -> Welcome(actions)
-                    settings -> { BackHandler { settings = false }; SettingsScreen(state, actions, onMorning, now) { settings = false } }
-                    else -> {
-                        BackHandler(tab != Tab.DAY) { tab = Tab.DAY }
-                        Column {
-                            Notice(state, actions)
-                            PullToRefreshBox(state.busy, actions::refresh, Modifier.weight(1f)) {
-                                AnimatedContent(tab, transitionSpec = { fadeIn(tween(220, 60)) togetherWith fadeOut(tween(90)) }, label = "pestaña") { t ->
-                                    when (t) {
-                                        Tab.DAY -> DayScreen(state, actions, now.toLocalTime(), { settings = true }) { metric = it; tab = Tab.TREND }
-                                        Tab.NIGHT -> NightScreen(state, actions) { metric = it; tab = Tab.TREND }
-                                        Tab.TREND -> TrendScreen(state, metric, { metric = it }, days, { days = it }) { actions.show(it); tab = if (metric == Metric.SLEEP) Tab.NIGHT else Tab.DAY }
+            when {
+                state.connected == null -> Unit
+                state.connected == false -> Welcome(actions)
+                settings -> { BackHandler { settings = false }; SettingsScreen(state, actions, onMorning, now, bar) { settings = false } }
+                else -> {
+                    BackHandler(tab != Tab.DAY) {
+                        if (tab == Tab.TREND && metric != null && origin == null) metric = null else { go(origin.takeIf { tab == Tab.TREND } ?: Tab.DAY); origin = null }
+                    }
+                    val notice = state.trouble != null || state.release != null
+                    Column {
+                        if (notice) Notice(state, actions, bar)
+                        // Tres hojas una al lado de la otra: de la clara a la oscura se pasa arrastrando.
+                        HorizontalPager(pager, Modifier.weight(1f), beyondViewportPageCount = 1, key = { it }) { page ->
+                            val t = Tab.entries[page]; val top = if (notice) 0.dp else bar; val scroll = scrolls[page]
+                            CompositionLocalProvider(LocalSeen provides (pager.currentPage == page)) {
+                                Inked(dark || t == Tab.NIGHT) {
+                                    val pull = rememberPullToRefreshState()
+                                    PullToRefreshBox(
+                                        state.busy, actions::refresh, Modifier.fillMaxSize().background(LocalInk.current.paper), pull,
+                                        indicator = { Refreshing(state.busy, { pull.distanceFraction }, Modifier.align(Alignment.TopCenter).padding(top = top)) },
+                                    ) {
+                                        when (t) {
+                                            Tab.DAY -> DayScreen(state, actions, now.toLocalTime(), scroll, top, { settings = true }) { open(it, t) }
+                                            Tab.NIGHT -> NightScreen(state, actions, scroll, top) { open(it, t) }
+                                            Tab.TREND -> TrendScreen(state, metric, { metric = it; origin = null }, days, { days = it }, scroll, top) { actions.show(it); go(if (metric == Metric.SLEEP) Tab.NIGHT else Tab.DAY) }
+                                        }
                                     }
                                 }
                             }
                         }
-                        Tabs(tab, Modifier.align(Alignment.BottomCenter)) { tab = it }
+                    }
+                    Tabs(tab, { pager.currentPage + pager.currentPageOffsetFraction }, dark, Modifier.align(Alignment.BottomCenter)) { t ->
+                        if (t != tab) { if (t == Tab.TREND) origin = null; go(t) }
+                        // En la que ya estás: primero sale de la medida y luego vuelve arriba.
+                        else if (t == Tab.TREND && metric != null) { metric = null; origin = null }
+                        else scope.launch { scrolls[t.ordinal].animateScrollTo(0) }
                     }
                 }
             }
             // Con pestañas, justo encima de ellas; sin ellas, arriba, para no tapar los botones.
-            val tabs = state.connected == true && !settings
-            SnackbarHost(snack, if (tabs) Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 76.dp) else Modifier.align(Alignment.TopCenter).statusBarsPadding()) {
+            SnackbarHost(snack, if (sheets) Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 76.dp) else Modifier.align(Alignment.TopCenter).statusBarsPadding()) {
                 Box(Modifier.padding(16.dp).fillMaxWidth().background(ink.ink).padding(16.dp)) { Say(it.visuals.message, Type.body, ink.paper) }
             }
         }
@@ -92,24 +124,29 @@ fun Root(state: State, actions: Actions, onMorning: (Boolean) -> Unit, first: Ta
 
 /** Una sola línea de tinta: donde estás, el trazo sube y hace el pulso de calibración. */
 @Composable
-private fun Tabs(tab: Tab, modifier: Modifier, onTab: (Tab) -> Unit) {
-    val ink = LocalInk.current
+private fun Tabs(tab: Tab, at: () -> Float, dark: Boolean, modifier: Modifier, onTab: (Tab) -> Unit) {
     val haptic = LocalHapticFeedback.current
-    val at by animateFloatAsState(tab.ordinal.toFloat(), spring(dampingRatio = .78f, stiffness = 320f), label = "trazo")
-    Box(modifier.fillMaxWidth().background(ink.paper).navigationBarsPadding()) {
-        Canvas(Modifier.fillMaxWidth().height(62.dp)) {
-            val w = size.width / Tab.entries.size; val low = 20.dp.toPx(); val high = 4.dp.toPx(); val in0 = 14.dp.toPx()
-            val a = w * at + in0; val b = w * (at + 1) - in0
-            drawPath(Path().apply { moveTo(0f, low); lineTo(a, low); lineTo(a, high); lineTo(b, high); lineTo(b, low); lineTo(size.width, low) }, ink.ink, style = trace(2.dp.toPx()))
+    var before by remember { mutableStateOf(tab) }
+    LaunchedEffect(tab) { if (tab != before) { before = tab; haptic.performHapticFeedback(HapticFeedbackType.SegmentTick) } }
+    // La barra vira con la hoja que va entrando, sin saltos.
+    fun shade(a: Ink.() -> Color): Color = lerp(Paper.a(), Carbon.a(), if (dark) 1f else (1 - abs(at() - Tab.NIGHT.ordinal)).coerceIn(0f, 1f))
+    Box(modifier.fillMaxWidth()) {
+        Canvas(Modifier.matchParentSize()) {
+            val low = 34.dp.toPx(); val high = 18.dp.toPx(); val in0 = 14.dp.toPx(); val w = size.width / Tab.entries.size
+            val paper = shade { paper }
+            // El papel se funde con lo que hay detrás.
+            drawRect(Brush.verticalGradient(listOf(paper.copy(alpha = 0f), paper), 0f, high), size = Size(size.width, high)); drawRect(paper, Offset(0f, high - 1))
+            val a = w * at() + in0; val b = w * (at() + 1) - in0
+            drawPath(Path().apply { moveTo(0f, low); lineTo(a, low); lineTo(a, high); lineTo(b, high); lineTo(b, low); lineTo(size.width, low) }, shade { ink }, style = trace(2.dp.toPx()))
         }
-        Row(Modifier.fillMaxWidth().height(62.dp)) {
+        Row(Modifier.navigationBarsPadding().padding(top = 14.dp).fillMaxWidth().height(62.dp)) {
             Tab.entries.forEach { t ->
                 Box(
                     Modifier.weight(1f).fillMaxHeight().clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null, role = Role.Tab) {
-                        if (t != tab) haptic.performHapticFeedback(HapticFeedbackType.SegmentTick); onTab(t)
+                        onTab(t)
                     }.semantics { selected = t == tab }.padding(top = 12.dp),
                     Alignment.Center,
-                ) { Say(t.label, if (t == tab) Type.strong else Type.body, if (t == tab) ink.ink else ink.soft) }
+                ) { Say(t.label, if (t == tab) Type.strong else Type.body, if (t == tab) shade { ink } else shade { soft }) }
             }
         }
     }
@@ -117,12 +154,12 @@ private fun Tabs(tab: Tab, modifier: Modifier, onTab: (Tab) -> Unit) {
 
 /** Qué falla y qué puedes hacer. Los datos guardados siguen a la vista. */
 @Composable
-private fun Notice(state: State, actions: Actions) {
+private fun Notice(state: State, actions: Actions, top: Dp) {
     val ink = LocalInk.current
     val t = state.trouble
     val release = state.release
     if (t == null && release == null) return
-    Row(Modifier.fillMaxWidth().background(ink.fine).padding(start = EDGE, end = 10.dp, top = 8.dp, bottom = 8.dp).semantics { liveRegion = LiveRegionMode.Polite }, verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().background(ink.fine).padding(top = top).padding(start = EDGE, end = 10.dp, top = 8.dp, bottom = 8.dp).semantics { liveRegion = LiveRegionMode.Polite }, verticalAlignment = Alignment.CenterVertically) {
         if (t != null) {
             Column(Modifier.weight(1f).padding(end = 10.dp)) {
                 Say(t.text, Type.strong)
@@ -180,7 +217,7 @@ private fun Welcome(actions: Actions) {
 // --- Ajustes ----------------------------------------------------------------------
 
 @Composable
-private fun SettingsScreen(state: State, actions: Actions, onMorning: (Boolean) -> Unit, now: LocalDateTime, onBack: () -> Unit) = Page {
+private fun SettingsScreen(state: State, actions: Actions, onMorning: (Boolean) -> Unit, now: LocalDateTime, top: Dp, onBack: () -> Unit) = Page("Ajustes", top = top) {
     val ink = LocalInk.current
     Row(Modifier.padding(top = 6.dp, start = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver", tint = ink.ink) }
