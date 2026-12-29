@@ -51,11 +51,22 @@ android {
             it.systemProperty("robolectric.graphicsMode", "NATIVE")
             it.systemProperty("roborazzi.test.record", "true")
             it.maxHeapSize = "2g"
+            it.dependsOn("copyTestAndroid")
+            it.systemProperty("robolectric.offline", "true")
+            it.systemProperty("robolectric.dependency.dir", layout.buildDirectory.dir("robolectric").get().asFile.path)
         }
     }
 }
 
+// El Android de las pruebas lo baja y lo guarda Gradle: Robolectric lo pediría a la red cada vez.
+val testAndroid: Configuration by configurations.creating
+val testAndroidDir = layout.buildDirectory.dir("robolectric")
+val copyTestAndroid by tasks.registering(Copy::class) { from(testAndroid); into(testAndroidDir) }
+
 dependencies {
+    // La 14 es la de las pruebas (sdk = 34); la 15, la que Robolectric 4.14 usa para los recursos.
+    testAndroid("org.robolectric:android-all-instrumented:14-robolectric-10818077-i7") { isTransitive = false }
+    testAndroid("org.robolectric:android-all-instrumented:15-robolectric-12650502-i7") { isTransitive = false }
     implementation(platform("androidx.compose:compose-bom:2025.05.01"))
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-core")
