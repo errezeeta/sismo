@@ -1,6 +1,6 @@
 import unittest
 
-from backend.app.tokens import sign_token, verify_token
+from server.app.tokens import sign_token, verify_token
 
 
 class SignedTokenTest(unittest.TestCase):

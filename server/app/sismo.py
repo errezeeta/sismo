@@ -7,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
-from backend.app.google_client import ConnectionExpired, GoogleClient, GoogleError, PermissionMissing
+from server.app.google_client import ConnectionExpired, GoogleClient, GoogleError, PermissionMissing
 
 logger = logging.getLogger(__name__)
 

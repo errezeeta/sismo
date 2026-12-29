@@ -4,9 +4,9 @@ import unittest
 
 import httpx
 
-from backend.app.auth_service import GoogleAuthService
-from backend.app.oauth import create_oauth_state
-from backend.app.tokens import verify_token
+from server.app.auth_service import GoogleAuthService
+from server.app.oauth import create_oauth_state
+from server.app.tokens import verify_token
 
 
 class InMemoryRefreshTokenStore:

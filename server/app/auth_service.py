@@ -5,8 +5,8 @@ from typing import Callable, Protocol
 
 import httpx
 
-from backend.app.oauth import verify_code_verifier, verify_oauth_state
-from backend.app.tokens import (
+from server.app.oauth import verify_code_verifier, verify_oauth_state
+from server.app.tokens import (
     DEFAULT_AUDIENCE,
     DEFAULT_ISSUER,
     sign_token,

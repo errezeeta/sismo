@@ -1,7 +1,7 @@
 import unittest
 from urllib.parse import parse_qs, urlparse
 
-from backend.app.oauth import build_google_authorization_url
+from server.app.oauth import build_google_authorization_url
 
 
 class GoogleOAuthUrlTest(unittest.TestCase):
@@ -35,7 +35,7 @@ class GoogleOAuthUrlTest(unittest.TestCase):
 
 
     def test_signed_oauth_state_binds_the_mobile_nonce_and_pkce_verifier(self):
-        from backend.app.oauth import (
+        from server.app.oauth import (
             create_oauth_state,
             verify_code_verifier,
             verify_oauth_state,

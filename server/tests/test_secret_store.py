@@ -1,7 +1,7 @@
 import base64
 import unittest
 
-from backend.app.secret_store import GoogleRefreshTokenSecret
+from server.app.secret_store import GoogleRefreshTokenSecret
 
 
 class FakeResponse:

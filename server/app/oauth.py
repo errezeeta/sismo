@@ -5,7 +5,7 @@ import re
 import time
 from urllib.parse import urlencode
 
-from backend.app.tokens import sign_token, verify_token
+from server.app.tokens import sign_token, verify_token
 
 
 GOOGLE_AUTHORIZATION_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth"
@@ -28,7 +28,6 @@ def create_oauth_state(
     code_challenge: str,
     secret: str,
     now: int | None = None,
-    client: str = "",
 ) -> str:
     if not app_state or not code_challenge:
         raise ValueError("app state and code challenge are required")
@@ -39,7 +38,6 @@ def create_oauth_state(
             "aud": OAUTH_STATE_AUDIENCE,
             "app_state": app_state,
             "code_challenge": code_challenge,
-            "client": client,
             "iat": issued_at,
             "exp": issued_at + OAUTH_STATE_TTL_SECONDS,
         },
@@ -80,7 +78,7 @@ def build_google_authorization_url(
     signed_state: str,
     extra_scopes: tuple[str, ...] = (),
 ) -> str:
-    """Build a server-side OAuth URL with only the dashboard's read scopes."""
+    """Build a server-side OAuth URL with only read scopes."""
     query = urlencode(
         {
             "client_id": client_id,

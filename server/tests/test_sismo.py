@@ -6,11 +6,10 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
-from backend.app.google_client import CachedTokenStore, ConnectionExpired, GoogleClient, GoogleError
-from backend.app.sismo import Sismo
-from backend.app.main import AppSettings, create_app
-from backend.app.oauth import create_oauth_state
-from backend.app.tokens import DEFAULT_AUDIENCE, DEFAULT_ISSUER, sign_token, verify_token
+from server.app.google_client import CachedTokenStore, ConnectionExpired, GoogleClient, GoogleError
+from server.app.sismo import Sismo
+from server.app.main import Settings, create_app
+from server.app.tokens import DEFAULT_AUDIENCE, DEFAULT_ISSUER, sign_token, verify_token
 
 MADRID = ZoneInfo("Europe/Madrid")
 NOW = datetime(2026, 12, 10, 12, 0, tzinfo=timezone.utc)
@@ -264,11 +263,11 @@ class TokenTest(unittest.TestCase):
 class RoutesTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.google = Google()
-        settings = AppSettings(
-            google_client_id="id",
-            google_client_secret="secreto",
-            google_redirect_uri="https://x.run.app/oauth/google/callback",
-            allowed_email="yo@example.com",
+        settings = Settings(
+            google_oauth_client_id="id",
+            google_oauth_client_secret="secreto",
+            google_oauth_redirect_uri="https://x.run.app/oauth/google/callback",
+            google_allowed_email="yo@example.com",
             app_signing_secret=SECRET,
         )
 
@@ -276,12 +275,7 @@ class RoutesTest(unittest.IsolatedAsyncioTestCase):
             def complete_google_callback(self, *, code, state):
                 return "ticket"
 
-        app = create_app(
-            settings=settings,
-            refresh_token_store=Store(),
-            auth_service=Auth(),
-            sismo=build(self.google),
-        )
+        app = create_app(settings, store=Store(), auth=Auth(), sismo=build(self.google))
         self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
 
     async def asyncTearDown(self):
@@ -325,22 +319,30 @@ class RoutesTest(unittest.IsolatedAsyncioTestCase):
         for path in ("/v2/sync?timezone=Marte/Olimpo", "/v2/day?timezone=Europe/Madrid&date=2999-01-01"):
             self.assertEqual(400, (await self.client.get(path, headers=self.header())).status_code)
 
-    async def test_login_returns_to_the_app_that_started_it(self):
-        for client, scheme in (("sismo", "sismo://"), ("", "fitbitair://")):
-            started = await self.client.get(
-                "/auth/google/start",
-                params={"app_state": "a" * 20, "code_challenge": "b" * 43, "client": client},
-            )
-            body = started.json()
-            self.assertNotIn("settings.readonly", body["authorizationUrl"])
-            for query in ({"code": "c", "state": body["state"]}, {"error": "x", "state": body["state"]}):
-                back = await self.client.get("/oauth/google/callback", params=query)
-                self.assertTrue(back.headers["location"].startswith(scheme), back.headers["location"])
+    async def test_login_goes_back_to_the_app(self):
+        started = await self.client.get(
+            "/auth/google/start", params={"app_state": "a" * 20, "code_challenge": "b" * 43}
+        )
+        body = started.json()
+        self.assertNotIn("settings.readonly", body["authorizationUrl"])
+        back = await self.client.get("/oauth/google/callback", params={"code": "c", "state": body["state"]})
+        self.assertEqual("sismo://oauth/callback?handoff=ticket&app_state=" + "a" * 20, back.headers["location"])
+        self.assertEqual("no-store", back.headers["cache-control"])
+        cancelled = await self.client.get("/oauth/google/callback", params={"error": "x"})
+        self.assertEqual("sismo://oauth/callback?error=cancelled", cancelled.headers["location"])
+        forged = await self.client.get("/oauth/google/callback", params={"code": "c", "state": "falso"})
+        self.assertEqual(400, forged.status_code)
+
+    async def test_without_configuration_it_says_so(self):
+        app = create_app(Settings("", "", "", "", ""))
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            self.assertEqual({"configured": False}, (await client.get("/api/health")).json())
+            self.assertEqual(503, (await client.get("/v2/sync?timezone=UTC", headers=self.header())).status_code)
 
     async def test_battery_permission_is_only_asked_on_request(self):
         started = await self.client.get(
             "/auth/google/start",
-            params={"app_state": "a" * 20, "code_challenge": "b" * 43, "client": "sismo", "device": "true"},
+            params={"app_state": "a" * 20, "code_challenge": "b" * 43, "device": "true"},
         )
         scope = parse_qs(urlparse(started.json()["authorizationUrl"]).query)["scope"][0]
         self.assertIn("googlehealth.settings.readonly", scope)

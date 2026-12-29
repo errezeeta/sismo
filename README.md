@@ -31,11 +31,11 @@ Si el proyecto de Google Cloud está «en pruebas», Google caduca el permiso ca
 ```sh
 ./gradlew testDebugUnitTest                         # app
 SISMO_SHOTS=/tmp/capturas ./gradlew testDebugUnitTest   # y guarda las pantallas
-python -m unittest discover -s backend/tests        # servidor
+python -m unittest discover -s server/tests        # servidor
 ```
 
-`git tag -a vX.Y.Z` y `git push` del tag publican el APK firmado; la app lo ofrece sola. El servidor se despliega a mano con *Deploy server*. Los permisos de Google Cloud están atados a un repositorio: para desplegar desde este hay que pasar antes `backend/scripts/setup_gcp_wif.sh` y copiar las variables.
+`git tag -a vX.Y.Z` y `git push` del tag publican el APK firmado; la app lo ofrece sola. El servidor se despliega a mano con *Deploy server*. Los permisos de Google Cloud están atados a un repositorio: para desplegar desde este hay que pasar antes `server/scripts/setup_gcp_wif.sh` y copiar las variables.
 
-En `backend/`, lo de Sismo está en `sismo.py` y `google_client.py`. El resto de rutas (`/api/*`, `/bridge/*`) son de la app anterior, [fitbit-air-dashboard](https://github.com/errezeeta/fitbit-air-dashboard).
+En marcha está desplegado, desde el repositorio anterior, un servidor con estas mismas rutas y además las de la app antigua. Cuando nadie use ya esa app, este lo sustituye.
 
 Letras: Bricolage Grotesque y Martian Mono, con licencia OFL (`licenses/`).

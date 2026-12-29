@@ -13,9 +13,9 @@ RUN python -m pip install --no-cache-dir --upgrade pip \
 RUN groupadd --system --gid 10001 appuser \
     && useradd --system --uid 10001 --gid 10001 --home-dir /app appuser
 
-COPY __init__.py /app/backend/__init__.py
-COPY app /app/backend/app
+COPY __init__.py /app/server/__init__.py
+COPY app /app/server/app
 
 USER 10001:10001
 EXPOSE 8080
-CMD ["sh", "-c", "uvicorn backend.app.main:app --host 0.0.0.0 --port ${PORT:-8080} --no-access-log"]
+CMD ["sh", "-c", "uvicorn server.app.main:app --host 0.0.0.0 --port ${PORT:-8080} --no-access-log"]
