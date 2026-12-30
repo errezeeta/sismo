@@ -156,6 +156,21 @@ fun moments(pulse: List<List<Int>>, steps: List<List<Int>>, night: Night?, worko
     steps.maxByOrNull { it[1] }?.takeIf { it[1] >= 300 }?.let { add(Moment("Más pasos", it[0] + 7, number(it[1].toDouble()))) }
 }.filter { it.minute <= (now ?: 1440) }.sortedBy { it.minute } + listOfNotNull(now?.let { Moment("Ahora", it) })
 
+/** A qué minuto llegaste a los pasos del día, o null si no has llegado. */
+fun reached(steps: List<List<Int>>, total: Int?, goal: Int): Int? {
+    if (total == null || total < goal) return null
+    var sum = 0
+    val day = steps.filter { it.size == 2 && it[0] >= 0 }
+    // Los tramos y el total del día no siempre cuadran del todo: entonces, el último con pasos.
+    return (day.firstOrNull { sum += it[1]; sum >= goal } ?: day.lastOrNull())?.let { it[0] + 15 }
+}
+
+/** La tendencia: cada día, la media de los de alrededor. Null donde hay pocos. */
+fun trend(values: List<Double?>, reach: Int): List<Double?> = values.indices.map { i ->
+    val near = (i - reach..i + reach).mapNotNull { values.getOrNull(it) }
+    near.takeIf { it.size > reach }?.average()
+}
+
 enum class Stage(val key: String, val label: String) { AWAKE("AWAKE", "Despierto"), REM("REM", "REM"), LIGHT("LIGHT", "Ligero"), DEEP("DEEP", "Profundo") }
 fun stageOf(key: String): Stage = when (key) {
     "DEEP" -> Stage.DEEP

@@ -28,7 +28,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.TextMeasurer
@@ -52,14 +56,15 @@ import kotlin.math.roundToInt
 
 /** Una hoja: llega hasta arriba del todo y, al bajar, el título se queda en pequeño. */
 @Composable
-fun Page(title: String, scroll: ScrollState = rememberScrollState(), top: Dp = 0.dp, content: @Composable ColumnScope.() -> Unit) {
+fun Page(title: String, scroll: ScrollState = rememberScrollState(), top: Dp = 0.dp, light: Color = Color.Unspecified, content: @Composable ColumnScope.() -> Unit) {
     val ink = LocalInk.current
+    val sky = if (light == Color.Unspecified) ink.paper else light
     Box(Modifier.fillMaxSize().background(ink.paper)) {
-        Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(top = top, bottom = 130.dp), content = content)
+        Column(Modifier.fillMaxSize().verticalScroll(scroll).drawBehind { if (sky != ink.paper) drawRect(Brush.verticalGradient(listOf(sky, ink.paper), top.toPx(), top.toPx() + 215.dp.toPx()), size = Size(size.width, top.toPx() + 215.dp.toPx())) }.padding(top = top, bottom = 130.dp), content = content)
         val past = with(LocalDensity.current) { 58.dp.roundToPx() }
         val small by remember(scroll, past) { derivedStateOf { scroll.value > past } }
         // Bajo la hora y la batería siempre hay papel, para que se lean.
-        Box(Modifier.fillMaxWidth().height(top).background(ink.paper))
+        Box(Modifier.fillMaxWidth().height(top).drawBehind { drawRect(lerp(sky, ink.paper, (scroll.value / 215.dp.toPx()).coerceIn(0f, 1f))) })
         AnimatedVisibility(small, enter = fadeIn(tween(160)) + slideInVertically(tween(220)) { -it / 3 }, exit = fadeOut(tween(120))) {
             Column(Modifier.fillMaxWidth().background(ink.paper).padding(top = top).clearAndSetSemantics {}) {
                 Say(title, Type.value.copy(fontSize = 19.sp, lineHeight = 24.sp), modifier = Modifier.padding(horizontal = EDGE, vertical = 7.dp), lines = 1)
@@ -89,7 +94,7 @@ fun DayBar(state: State, actions: Actions, card: Card?, onSettings: (() -> Unit)
 }
 
 @Composable
-fun DayScreen(state: State, actions: Actions, now: LocalTime, scroll: ScrollState, top: Dp, onSettings: () -> Unit, onWorkout: (Workout) -> Unit, onMetric: (Metric) -> Unit) = Page(dayTitle(state.date, state.today), scroll, top) {
+fun DayScreen(state: State, actions: Actions, now: LocalTime, scroll: ScrollState, top: Dp, onSettings: () -> Unit, onWorkout: (Workout) -> Unit, onMetric: (Metric) -> Unit) = Page(dayTitle(state.date, state.today), scroll, top, if (state.date == state.today) LocalInk.current.light(now.hour * 60 + now.minute) else Color.Unspecified) {
     val ink = LocalInk.current
     val key = state.date.toString()
     val today = state.date == state.today
@@ -106,8 +111,10 @@ fun DayScreen(state: State, actions: Actions, now: LocalTime, scroll: ScrollStat
     val ghost = back?.let { state.date.minusDays(it) }
     LaunchedEffect(ghost) { ghost?.let { actions.peek(listOf(it)) } }
     val under = ghost?.let { state.inside[it.toString()] }
-    val trace = remember(inside, night, workouts, minute, notes, under) { Trace(inside ?: Inside(key), night, workouts, minute, notes, under) }
-    Strip(trace, key) { NoteBar(it, state.date, notes, actions, if (ghost == null) ({ back = 7 }) else null) }
+    val steps = state.book.day(key)?.steps
+    val goal = remember(inside, steps, state.goal) { reached(inside?.steps.orEmpty(), steps, state.goal)?.let { it to state.goal } }
+    val trace = remember(inside, night, workouts, minute, notes, under, goal) { Trace(inside ?: Inside(key), night, workouts, minute, notes, under, goal) }
+    Strip(trace, key, loading = inside == null && state.trouble == null, cheer = today && state.cheered != key, onCheer = { if (today) actions.cheered(state.date) }) { NoteBar(it, state.date, notes, actions, if (ghost == null) ({ back = 7 }) else null) }
     if (ghost != null) GhostBar(ghost, state.date) { g -> back = g?.let { java.time.temporal.ChronoUnit.DAYS.between(it, state.date) } }
     if (trace.pulse.isEmpty()) Say(
         if (inside == null && state.trouble == null) "Trayendo la tira de este día…" else "La pulsera no ha enviado pulso de este día.",
@@ -196,7 +203,10 @@ fun NightScreen(state: State, actions: Actions, scroll: ScrollState, top: Dp, on
     val key = state.date.toString()
     val night = state.book.night(key)
     DayBar(state, actions, if (night != null && night.asleep > 0) Card.Sleep(state.date) else null)
-    if (night == null || night.asleep == 0) {
+    if (state.first) {
+        Say("Trayendo tus noches…", Type.lead, modifier = Modifier.padding(horizontal = EDGE, vertical = 16.dp))
+        Writing(Modifier.height(270.dp), 2)
+    } else if (night == null || night.asleep == 0) {
         Say("No hay noche registrada.", Type.lead, modifier = Modifier.padding(horizontal = EDGE).padding(top = 18.dp))
         Say(
             if (state.date == state.today) "Si has dormido con la pulsera, abre la app de Fitbit para que sincronice y vuelve aquí." else "Ese día la pulsera no detectó sueño.",
@@ -210,10 +220,11 @@ fun NightScreen(state: State, actions: Actions, scroll: ScrollState, top: Dp, on
                 (if (night.awake > 0) " y pasaste ${duration(night.awake)} despierto." else "."),
             Type.lead, modifier = Modifier.padding(horizontal = EDGE).padding(top = 6.dp, bottom = 16.dp),
         )
-        Hypnogram(night, state.inside[key])
+        var lit by remember(key) { mutableStateOf<Stage?>(null) }
+        Relief(night, state.inside[key], lit)
         Stage.entries.reversed().forEach { stage ->
             val minutes = night.minutes(stage)
-            if (minutes > 0) StageRow(stage, minutes, night.stages.values.sum())
+            if (minutes > 0) StageRow(stage, minutes, night.stages.values.sum(), lit) { lit = if (lit == stage) null else stage }
         }
         night.naps.forEach { Say("Siesta de ${clock(it.start)} a ${clock(it.end)}: ${duration(it.asleep)}.", color = ink.soft, modifier = Modifier.padding(horizontal = EDGE).padding(top = 10.dp)) }
         Heading("Mientras dormías")
@@ -224,110 +235,6 @@ fun NightScreen(state: State, actions: Actions, scroll: ScrollState, top: Dp, on
         Heading("Dos semanas", note = "toca una noche")
         Rhythm(nights, state.date, actions::show)
     }
-}
-
-/** Fases a lo largo de la noche y, debajo, el pulso. */
-@Composable
-private fun Hypnogram(night: Night, inside: Inside?) {
-    val ink = LocalInk.current
-    val measure = rememberTextMeasurer()
-    val pulse = remember(night, inside) { pulseOf(night, inside) }
-    val said = Stage.entries.filter { night.minutes(it) > 0 }.joinToString { "${it.label} ${duration(night.minutes(it))}" }
-    val drawn by drawnOnce(night, 1100)
-    Canvas(Modifier.fillMaxWidth().height(if (pulse.size > 3) 270.dp else 190.dp).semantics { contentDescription = "Fases del sueño: $said" }) {
-        hypnogram(measure, ink, night, pulse, drawn)
-    }
-    val lowest = pulse.minByOrNull { it[1] }
-    if (lowest != null) Say("La línea es tu pulso. El más bajo, ${lowest[1]} lpm a las ${clock(lowest[0])}.", Type.body, ink.soft, Modifier.padding(horizontal = EDGE).padding(top = 6.dp, bottom = 10.dp))
-}
-
-internal fun pulseOf(night: Night, inside: Inside?) = inside?.pulse.orEmpty().filter { it.size == 4 && it[0] in night.start..night.end }
-
-internal fun DrawScope.hypnogram(measure: TextMeasurer, ink: Ink, night: Night, pulse: List<List<Int>>, drawn: Float) {
-        val span = (night.end - night.start).coerceAtLeast(1).toFloat()
-        val top = 0f; val bottom = size.height - 20.dp.toPx()
-        grid(ink, top = top, bottom = bottom)
-        val left = EDGE.toPx(); val w = size.width - 2 * left
-        fun x(m: Int) = left + (m - night.start) / span * w
-        val deck = if (pulse.size > 3) bottom * .64f else bottom // debajo, el pulso
-        val lane = (deck - top) / 4
-        fun y(s: Stage) = top + lane * (s.ordinal + .5f)
-        // La pluma recorre la noche de izquierda a derecha.
-        clipRect(right = size.width * drawn) {
-        var before: Segment? = null
-        night.segments.forEach { s ->
-            val stage = stageOf(s.stage)
-            before?.let { b -> if (s.from - b.to <= 1) drawLine(ink.soft, Offset(x(s.from), y(stageOf(b.stage))), Offset(x(s.from), y(stage)), 1.dp.toPx()) }
-            drawRect(ink.of(stage), Offset(x(s.from), y(stage) - lane * .27f), Size((x(s.to) - x(s.from)).coerceAtLeast(2f), lane * .54f))
-            before = s
-        }
-        if (pulse.size > 3) {
-            val lo = pulse.minOf { it[1] }; val hi = maxOf(pulse.maxOf { it[1] }, lo + 10)
-            drawPath(Path().apply { pulse.forEachIndexed { i, p -> (bottom - 10.dp.toPx() - (p[1] - lo).toFloat() / (hi - lo) * (bottom - deck - 20.dp.toPx())).let { if (i == 0 || p[0] - pulse[i - 1][0] > 15) moveTo(x(p[0]), it) else lineTo(x(p[0]), it) } } }, ink.ink, style = trace(2.dp.toPx()))
-        }
-        }
-        var h = Math.floorDiv(night.start + 59, 60)
-        val every = if (span > 420) 2 else 1
-        while (h * 60 < night.end) {
-            if (Math.floorMod(h, every) == 0) measure.measure(clock(h * 60), Type.print.copy(color = ink.soft)).let { t ->
-                val tx = x(h * 60) - t.size.width / 2f
-                if (tx > 0 && tx + t.size.width < size.width) drawText(t, topLeft = Offset(tx, bottom + 3.dp.toPx()))
-            }
-            h++
-        }
-}
-
-@Composable
-private fun StageRow(stage: Stage, minutes: Int, total: Int) {
-    val ink = LocalInk.current
-    val drawn by drawnOnce(minutes)
-    Row(Modifier.fillMaxWidth().padding(horizontal = EDGE, vertical = 7.dp).semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {
-        Say(stage.label, modifier = Modifier.width(96.dp))
-        Box(Modifier.weight(1f).height(12.dp)) { Box(Modifier.fillMaxHeight().fillMaxWidth((drawn * minutes / total).coerceIn(.01f, 1f)).background(ink.of(stage))) }
-        Say(duration(minutes), Type.strong, modifier = Modifier.width(96.dp), align = androidx.compose.ui.text.style.TextAlign.End)
-        Say("${(minutes * 100f / total).roundToInt()} %", Type.print, ink.soft, Modifier.width(44.dp), align = androidx.compose.ui.text.style.TextAlign.End)
-    }
-}
-
-/** A qué hora te acuestas y te levantas: cada barra es una noche. */
-@Composable
-private fun Rhythm(nights: List<Pair<LocalDate, Night?>>, chosen: LocalDate, onDay: (LocalDate) -> Unit) {
-    val ink = LocalInk.current
-    val measure = rememberTextMeasurer()
-    val some = nights.mapNotNull { it.second }
-    val from = Math.floorDiv(some.minOf { it.start }, 60) * 60; val to = Math.floorDiv(some.maxOf { it.end } + 59, 60) * 60
-    val left = 48.dp
-    val drawn by drawnOnce(Unit)
-    Canvas(
-        Modifier.fillMaxWidth().height(230.dp)
-            .pointerInput(nights) {
-                awaitEachGesture {
-                    val down = awaitFirstDown()
-                    val up = awaitHorizontalTouchSlopOrCancellation(down.id) { _, _ -> }
-                    if (up == null && currentEvent.changes.none { it.pressed || it.isConsumed }) {
-                        val i = ((down.position.x - left.toPx()) / ((size.width - left.toPx() - EDGE.toPx()) / nights.size)).toInt()
-                        nights.getOrNull(i)?.let { if (down.position.x >= left.toPx()) onDay(it.first) }
-                    }
-                }
-            }
-            .semantics { contentDescription = "Horas de sueño de las últimas dos semanas. De media te acuestas a las ${clock(some.map { it.start }.average().roundToInt())} y te despiertas a las ${clock(some.map { it.end }.average().roundToInt())}" },
-    ) {
-        val bottom = size.height - 22.dp.toPx()
-        fun y(m: Int) = 6.dp.toPx() + (m - from).toFloat() / (to - from) * (bottom - 6.dp.toPx())
-        for (m in from..to step 120) {
-            drawLine(ink.coarse, Offset(left.toPx(), y(m)), Offset(size.width - EDGE.toPx(), y(m)), 1f)
-            put(measure, clock(m), Offset(EDGE.toPx() * .4f, y(m) - 8.dp.toPx()), Type.print.copy(color = ink.soft))
-        }
-        val step = (size.width - left.toPx() - EDGE.toPx()) / nights.size
-        nights.forEachIndexed { i, (date, n) ->
-            val x = left.toPx() + step * i
-            val on = date == chosen
-            if (n != null) drawRect(if (on) ink.pen else ink.sleep.copy(alpha = .75f), Offset(x + step * .2f, y(n.start)), Size(step * .6f, (y(n.end) - y(n.start)) * turn(drawn, i, nights.size)))
-            val t = measure.measure("${date.dayOfMonth}", (if (on) Type.printBold else Type.print).copy(color = if (on) ink.pen else ink.soft))
-            if (on || (nights.lastIndex - i) % 2 == 0) drawText(t, topLeft = Offset(x + step / 2 - t.size.width / 2f, bottom + 4.dp.toPx()))
-        }
-    }
-    Say("Te acuestas hacia las ${clock(some.map { it.start }.average().roundToInt())} y te despiertas hacia las ${clock(some.map { it.end }.average().roundToInt())}.", modifier = Modifier.padding(horizontal = EDGE).padding(top = 6.dp))
 }
 
 // --- Evolución -----------------------------------------------------------------
@@ -379,6 +286,24 @@ private fun Everything(state: State, measured: List<Metric>, onSheet: (String) -
     }
 }
 
+/** Une los días con dato. Con pocos huecos sigue; con más de tres días, se corta. [soft] redondea sin inventar picos. */
+private fun curve(values: List<Double?>, soft: Boolean, at: (Int, Double) -> Offset): Path {
+    val path = Path(); val run = mutableListOf<Offset>(); var last = -9
+    fun flush() {
+        if (run.isEmpty()) return
+        path.moveTo(run[0].x, run[0].y)
+        if (!soft || run.size < 3) run.drop(1).forEach { path.lineTo(it.x, it.y) }
+        else {
+            for (i in 1 until run.lastIndex) { val m = (run[i] + run[i + 1]) / 2f; path.quadraticTo(run[i].x, run[i].y, m.x, m.y) }
+            path.lineTo(run.last().x, run.last().y)
+        }
+        run.clear()
+    }
+    values.forEachIndexed { i, v -> if (v != null) { if (i - last > 3) flush(); run += at(i, v); last = i } }
+    flush()
+    return path
+}
+
 @Composable
 private fun Spark(points: List<Point>, band: Usual?, metric: Metric, modifier: Modifier) {
     val ink = LocalInk.current
@@ -386,15 +311,17 @@ private fun Spark(points: List<Point>, band: Usual?, metric: Metric, modifier: M
     val drawn by drawnOnce(metric, 900)
     Canvas(modifier.height(38.dp).clearAndSetSemantics {}) {
         val values = points.mapNotNull { it.value }
-        if (values.isEmpty()) return@Canvas
+        if (values.isEmpty()) { drawLine(ink.coarse, Offset(0f, size.height / 2), Offset(size.width, size.height / 2), 1.5.dp.toPx()); return@Canvas }
         val hi = maxOf(values.max(), band?.high ?: values.max()); val lo = minOf(values.min(), band?.low ?: values.min()); val span = (hi - lo).takeIf { it > 0 } ?: 1.0
         val r = 3.dp.toPx(); val step = (size.width - 2 * r) / (points.size - 1)
         fun y(v: Double) = (r + (1 - (v - lo) / span) * (size.height - 2 * r)).toFloat()
         if (band != null) drawRect(color.copy(alpha = if (ink.night) .24f else .14f), Offset(0f, y(band.high)), Size(size.width, (y(band.low) - y(band.high)).coerceAtLeast(2f)))
-        val line = Path(); var last = -9
-        points.forEachIndexed { i, p -> p.value?.let { v -> if (i - last > 3) line.moveTo(r + i * step, y(v)) else line.lineTo(r + i * step, y(v)); last = i } }
-        clipRect(right = size.width * drawn) { drawPath(line, color, style = trace(1.7.dp.toPx())) }
-        if (drawn == 1f && last >= 0) drawCircle(ink.pen, r, Offset(r + last * step, y(points[last].value!!)))
+        val all = points.map { it.value }; val last = all.indexOfLast { it != null }
+        clipRect(right = size.width * drawn) {
+            drawPath(curve(all, false) { i, v -> Offset(r + i * step, y(v)) }, color, alpha = .28f, style = trace(1.1.dp.toPx()))
+            drawPath(curve(trend(if (metric.accumulates) all.dropLast(1) else all, 3), true) { i, v -> Offset(r + i * step, y(v)) }, color, style = trace(2.6.dp.toPx()))
+        }
+        if (drawn == 1f) all[last]?.let { drawCircle(ink.paper, r + 1.5.dp.toPx(), Offset(r + last * step, y(it))); drawCircle(ink.pen, r, Offset(r + last * step, y(it))) }
     }
 }
 
@@ -418,7 +345,8 @@ private fun ColumnScope.Detail(state: State, metric: Metric, days: Int, onDays: 
         }
         Say(if (at == null) "media de $days días" else longDate(at.date), Type.print, if (at == null) ink.soft else ink.pen)
     }
-    Plot(points, metric, band, picked, { picked = it }, Modifier.padding(top = 12.dp))
+    Plot(state.today, points, metric, band, picked, { picked = it }, Modifier.padding(top = 12.dp))
+    if (days > 7) Say("La línea gruesa es la tendencia; detrás, cada día.", Type.print, ink.soft, Modifier.padding(horizontal = EDGE).padding(top = 4.dp))
     Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
         Choices(listOf(7 to "7 días", 30 to "30 días", 90 to "90 días"), days, onDays)
         if (at != null) Say("Ver el día", Type.strong, ink.pen, Modifier.clickable { onDay(at.date) }.padding(horizontal = 10.dp, vertical = 14.dp))
@@ -441,7 +369,7 @@ private fun ColumnScope.Detail(state: State, metric: Metric, days: Int, onDays: 
 }
 
 @Composable
-private fun Plot(points: List<Point>, metric: Metric, band: Usual?, picked: Int?, onPick: (Int?) -> Unit, modifier: Modifier) {
+private fun Plot(today: LocalDate, points: List<Point>, metric: Metric, band: Usual?, picked: Int?, onPick: (Int?) -> Unit, modifier: Modifier) {
     val ink = LocalInk.current
     val measure = rememberTextMeasurer()
     val color = ink.of(metric.kind)
@@ -473,14 +401,33 @@ private fun Plot(points: List<Point>, metric: Metric, band: Usual?, picked: Int?
         fun x(i: Int) = left + step * (i + .5f)
         fun y(v: Double) = (bottom - (v - lo) / (hi - lo) * bottom).toFloat()
         if (band != null) drawRect(color.copy(alpha = if (ink.night) .22f else .13f), Offset(0f, y(band.high)), Size(size.width, y(band.low) - y(band.high)))
+        // Los días, flojos y al fondo; delante, hacia dónde vas.
+        val all = points.map { it.value }; val counts = if (points.last().date == today && metric.accumulates) all.dropLast(1) else all
+        val reach = when { points.size <= 7 -> 0; points.size <= 31 -> 3; else -> 7 }
+        val faint = if (reach == 0) 1f else if (ink.night) .42f else .3f
         if (bars) points.forEachIndexed { i, p ->
-            p.value?.let { v -> val bar = ((bottom - y(v)) * turn(drawn, i, points.size)).coerceAtLeast(1.5f); drawRect(if (i == picked) ink.pen else color, Offset(x(i) - step * .36f, bottom - bar), Size(step * .72f, bar)) }
-        } else clipRect(right = size.width * drawn) {
-            val line = Path(); var last = -9
-            points.forEachIndexed { i, p -> p.value?.let { v -> if (i - last > 3) line.moveTo(x(i), y(v)) else line.lineTo(x(i), y(v)); last = i } }
-            drawPath(line, color, style = trace(2.2.dp.toPx()))
-            points.forEachIndexed { i, p -> p.value?.let { v -> if (points.size <= 31 || i == picked) drawCircle(if (i == picked) ink.pen else color, (if (i == picked) 6 else 3).dp.toPx(), Offset(x(i), y(v))) } }
+            p.value?.let { v -> val bar = ((bottom - y(v)) * turn(drawn, i, points.size)).coerceAtLeast(1.5f); drawRect(if (i == picked) ink.pen else color, Offset(x(i) - step * .36f, bottom - bar), Size(step * .72f, bar), alpha = if (i == picked) 1f else faint) }
         }
+        clipRect(right = size.width * drawn) {
+            if (!bars) drawPath(curve(all, false) { i, v -> Offset(x(i), y(v)) }, color, alpha = faint, style = trace((if (reach == 0) 2.4f else 1.3f).dp.toPx()))
+            if (reach > 0) {
+                val way = curve(trend(counts, reach), true) { i, v -> Offset(x(i), y(v)) }
+                drawPath(way, ink.paper, alpha = .75f, style = trace(7.dp.toPx())); drawPath(way, color, style = trace(3.6.dp.toPx()))
+            }
+        }
+        fun dot(i: Int, tint: Color, r: Float) { val c = Offset(x(i), y(all[i]!!)); drawCircle(ink.paper, (r + 2).dp.toPx(), c); drawCircle(tint, r.dp.toPx(), c) }
+        val known = counts.indices.filter { counts[it] != null }
+        if (drawn == 1f && known.size > 2) {
+            val hiAt = known.maxBy { counts[it]!! }; val loAt = known.minBy { counts[it]!! }
+            for ((i, up) in listOf(hiAt to true, loAt to false)) {
+                dot(i, color, 3.6f)
+                val t = measure.measure(metric.text(all[i]!!), Type.printBold.copy(color = ink.ink)); val gap = 7.dp.toPx()
+                val o = Offset((x(i) - t.size.width / 2f).coerceIn(4f, size.width - t.size.width - 4f), (if (up || bars) y(all[i]!!) - t.size.height - gap else y(all[i]!!) + gap).coerceIn(0f, bottom - t.size.height))
+                drawRect(ink.paper, o - Offset(3.dp.toPx(), 0f), Size(t.size.width + 6.dp.toPx(), t.size.height.toFloat()), alpha = .85f); drawText(t, topLeft = o)
+            }
+        }
+        if (drawn == 1f && points.last().date == today && all.last() != null) dot(points.lastIndex, ink.pen, 4.6f)
+        if (picked != null && all[picked] != null) dot(picked, ink.pen, 6f)
         if (picked != null) drawLine(ink.pen, Offset(x(picked), 0f), Offset(x(picked), bottom), 1.dp.toPx())
         val every = when { points.size <= 7 -> 1; points.size <= 31 -> 7; else -> 21 }
         points.forEachIndexed { i, p ->

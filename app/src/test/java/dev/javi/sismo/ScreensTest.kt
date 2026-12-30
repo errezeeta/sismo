@@ -2,6 +2,7 @@ package dev.javi.sismo
 
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -44,6 +45,8 @@ class ShotsTest(private val name: String, private val case: Case) {
                 "evolucion_oscuro" to Case(s.copy(look = Look.NIGHT), Tab.TREND, Metric.HRV), "ajustes" to Case(s, sheet = SETTINGS), "ajustes_abajo" to Case(s, sheet = SETTINGS, down = 1),
                 "semana" to Case(all, sheet = WEEK), "semana_abajo" to Case(all, sheet = WEEK, down = 1), "hallazgos" to Case(all, sheet = FINDINGS),
                 "entreno" to Case(all, sheet = sheetOf(run)), "entreno_abajo" to Case(all, sheet = sheetOf(run), down = 1), "notas" to Case(all),
+                "objetivo" to Case(s.copy(goal = 5000, cheered = Sample.today.toString())), "cargando" to Case(State(connected = true, busy = true, today = Sample.today, look = Look.PAPER)), "cargando_noche" to Case(State(connected = true, busy = true, today = Sample.today, look = Look.PAPER), Tab.NIGHT),
+                "evolucion_90" to Case(s, Tab.TREND, Metric.SLEEP), "todo_oscuro" to Case(s.copy(look = Look.NIGHT), Tab.TREND, down = 1),
                 "caducado" to Case(s.copy(trouble = Trouble.EXPIRED)), "version" to Case(s.copy(release = Release("1.1.0", "", "", 1, ""))),
             ).map { arrayOf(it.first, it.second) }
         }
@@ -141,6 +144,46 @@ class GestureTest {
         rule.onNodeWithText("Frente a los anteriores").assertExists()
         rule.onNodeWithContentDescription("Volver").performClick(); rule.waitForIdle(); rule.onNodeWithText("Día").assertIsSelected()
     }
+    private fun shoot(name: String) = rule.onRoot().captureRoboImage(File(System.getenv("SISMO_SHOTS") ?: "build/shots", "$name.png").path)
+    @Test fun pullingTightensTheLineAndItCalmsDownWhenDone() {
+        val state = mutableStateOf(Sample.state()); var asked = 0
+        rule.setContent { Root(state.value, object : Actions { override fun refresh() { asked++; state.value = state.value.copy(busy = true) } }, { _, _ -> }, clock = ::clockAt) }
+        rule.waitForIdle(); val home = rule.onAllNodesWithText("Hoy")[0].getUnclippedBoundsInRoot().top
+        rule.mainClock.autoAdvance = false
+        rule.onRoot().performTouchInput { down(androidx.compose.ui.geometry.Offset(width / 2f, 230f)); repeat(12) { moveBy(androidx.compose.ui.geometry.Offset(0f, 30f)) } }
+        rule.mainClock.advanceTimeBy(100); shoot("recarga_1"); assertEquals(0, asked)
+        rule.onRoot().performTouchInput { up() }
+        rule.mainClock.advanceTimeBy(120); shoot("recarga_2"); assertEquals(1, asked)
+        rule.mainClock.advanceTimeBy(900); shoot("recarga_3"); assertTrue(rule.onAllNodesWithText("Hoy")[0].getUnclippedBoundsInRoot().top > home)
+        state.value = state.value.copy(busy = false)
+        rule.mainClock.advanceTimeBy(330); shoot("recarga_4")
+        rule.mainClock.advanceTimeBy(3000); assertEquals(home.value, rule.onAllNodesWithText("Hoy")[0].getUnclippedBoundsInRoot().top.value, 1f)
+    }
+    @Test fun updatingOnItsOwnMovesNothing() {
+        val state = mutableStateOf(Sample.state())
+        rule.setContent { Root(state.value, object : Actions {}, { _, _ -> }, clock = ::clockAt) }
+        rule.waitForIdle(); val home = rule.onAllNodesWithText("Hoy")[0].getUnclippedBoundsInRoot().top
+        rule.mainClock.autoAdvance = false; state.value = state.value.copy(busy = true); rule.waitForIdle(); rule.mainClock.advanceTimeBy(900); shoot("recarga_sola")
+        assertEquals(home, rule.onAllNodesWithText("Hoy")[0].getUnclippedBoundsInRoot().top)
+    }
+    @Test fun theGoalIsStampedOnceAndThePaperComesBack() {
+        val state = mutableStateOf(Sample.state()); var cheers = 0
+        rule.setContent { Root(state.value, object : Actions { override fun cheered(date: LocalDate) { cheers++; state.value = state.value.copy(cheered = date.toString()) } }, { _, _ -> }, clock = ::clockAt) }
+        rule.waitForIdle(); val before = minute(); assertEquals(0, cheers)
+        state.value = state.value.copy(goal = 3000); rule.waitForIdle()
+        rule.mainClock.advanceTimeBy(2700); shoot("sello"); rule.mainClock.advanceTimeBy(4000); rule.waitForIdle()
+        assertEquals(1, cheers); assertEquals(before, minute(), 1f); rule.onNodeWithText("Objetivo").assertExists()
+        state.value = state.value.copy(book = state.value.book.copy(syncedAt = 9)); rule.mainClock.advanceTimeBy(6000); rule.waitForIdle(); assertEquals(1, cheers)
+    }
+    @Test fun theNightIsReadWithTheFingerAndOnePhaseCanBeLit() {
+        rule.setContent { Root(Sample.state(), object : Actions {}, { _, _ -> }, Tab.NIGHT, clock = ::clockAt) }
+        rule.waitForIdle(); val land = rule.onNodeWithContentDescription("Fases del sueño", substring = true)
+        land.performTouchInput { down(center); moveBy(androidx.compose.ui.geometry.Offset(60f, 0f)); moveBy(androidx.compose.ui.geometry.Offset(30f, 0f)); up() }; rule.waitForIdle()
+        assertTrue(land.fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.StateDescription].contains("lpm")); rule.onNodeWithText("Noche").assertIsSelected()
+        shoot("noche_dedo")
+        rule.onNodeWithText("Profundo").performClick(); rule.waitForIdle(); rule.onNodeWithText("Profundo").assertIsSelected(); shoot("noche_fase")
+        rule.onNodeWithText("Profundo").performClick(); rule.waitForIdle(); rule.onNodeWithText("Profundo").assertIsNotSelected()
+    }
     @Test fun expiredPermissionIsOneTapAway() {
         var asked = 0
         rule.setContent { Root(Sample.state().copy(trouble = Trouble.EXPIRED), object : Actions { override fun connect(battery: Boolean) { asked++ } }, { _, _ -> }, clock = ::clockAt) }
@@ -161,6 +204,19 @@ class PictureTest {
         val s = Sample.state(); val t = Trace(s.inside.getValue(Sample.today.toString()), s.book.night(Sample.today.toString()), emptyList(), Sample.NOW)
         for ((w, h) in listOf(360 to 130, 160 to 130, 360 to 70, 360 to 260, 40 to 40)) save("widget_${w}x$h", picture(context, w * 2, h * 2, androidx.compose.ui.unit.Density(2f)) { widget(it, if (h == 260) Carbon else Paper, t, s.book, Sample.today, true) })
         save("widget_vacio", picture(context, 720, 260, androidx.compose.ui.unit.Density(2f)) { widget(it, Paper, Trace(Inside("x"), null, emptyList(), 600), Book(), Sample.today, false) })
+    }
+    /** El papel cambia con la hora, pero siempre se lee. */
+    @Test fun lightNeverHurtsReading() {
+        fun lum(c: androidx.compose.ui.graphics.Color): Float = with(androidx.compose.ui.graphics.Color(c.value)) { luminance() }
+        for (ink in listOf(Paper, Carbon)) for (m in 0..1439 step 10) for (text in listOf(ink.ink, ink.soft, ink.pen)) {
+            val a = lum(ink.light(m)); val b = lum(text); val ratio = (maxOf(a, b) + .05f) / (minOf(a, b) + .05f); assertTrue("$m $ratio", ratio >= 4.5f)
+        }
+        assertEquals(Paper.paper, Paper.light(13 * 60)); assertNotEquals(Paper.paper, Paper.light(20 * 60))
+    }
+    @Test fun hours() {
+        val s = Sample.state()
+        save("horas", picture(context, 1200, 300, androidx.compose.ui.unit.Density(2f)) { for (h in 0..23) for ((j, ink) in listOf(Paper, Carbon).withIndex()) drawRect(ink.light(h * 60 + 30), androidx.compose.ui.geometry.Offset(h * 50f, j * 150f), androidx.compose.ui.geometry.Size(50f, 150f)) })
+        assertNotNull(s)
     }
     @Test fun postcards() {
         val s = Sample.full(); val now = java.time.LocalTime.of(17, 40)

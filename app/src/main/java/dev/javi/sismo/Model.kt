@@ -27,6 +27,9 @@ class Prefs(private val p: SharedPreferences) {
     var look: Look
         get() = runCatching { Look.valueOf(p.getString("look", null)!!) }.getOrDefault(Look.AUTO)
         set(v) = p.edit().putString("look", v.name).apply()
+    var cheered: String?
+        get() = p.getString("cheered", null)
+        set(v) = p.edit().putString("cheered", v).apply()
     fun on(a: Alert) = p.getBoolean(a.key, false)
     fun turn(a: Alert, on: Boolean) = p.edit().putBoolean(a.key, on).apply()
     fun told(a: Alert): String? = p.getString("told-${a.key}", null)
@@ -47,6 +50,8 @@ data class State(
     val look: Look = Look.AUTO,
     val alerts: Set<Alert> = emptySet(),
     val notes: List<Note> = emptyList(),
+    /** El último día en que ya se estampó el sello del objetivo. */
+    val cheered: String? = null,
     /** Imagen lista para mandar. */
     val picture: File? = null,
     val release: Release? = null,
@@ -79,13 +84,14 @@ interface Actions {
     /** Trae días sin cambiar el que se está mirando. */
     fun peek(dates: List<LocalDate>) = Unit
     fun share(card: Card) = Unit
+    fun cheered(date: LocalDate) = Unit
 }
 
 class Model(app: Application) : AndroidViewModel(app), Actions {
     private val app = app as App
     private val repo get() = app.repo
     private val prefs = this.app.prefs
-    private val _state = MutableStateFlow(State(goal = prefs.goal, look = prefs.look, alerts = Alert.entries.filter(prefs::on).toSet()))
+    private val _state = MutableStateFlow(State(goal = prefs.goal, look = prefs.look, alerts = Alert.entries.filter(prefs::on).toSet(), cheered = prefs.cheered))
     val state = _state.asStateFlow()
     private var ticking: Job? = null
     private var behind: Job? = null
@@ -230,6 +236,8 @@ class Model(app: Application) : AndroidViewModel(app), Actions {
             }
         }
     }
+
+    override fun cheered(date: LocalDate) { if (prefs.cheered != date.toString()) { prefs.cheered = date.toString(); _state.update { it.copy(cheered = date.toString()) } } }
 
     override fun share(card: Card) {
         viewModelScope.launch {

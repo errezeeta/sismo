@@ -129,7 +129,7 @@ fun DrawScope.effort(m: TextMeasurer, ink: Ink, w: Workout, pulse: List<List<Int
         fun y(v: Int) = bottom - (v - lo).toFloat() / (hi - lo) * bottom
         clipRect(right = size.width * drawn) {
             drawPath(Path().apply { some.forEachIndexed { i, p -> if (i == 0) moveTo(x(p[0] + 2), y(p[3])) else lineTo(x(p[0] + 2), y(p[3])) }; some.asReversed().forEach { lineTo(x(it[0] + 2), y(it[2])) }; close() }, ink.ink.copy(alpha = .13f))
-            drawPath(Path().apply { some.forEachIndexed { i, p -> if (i == 0) moveTo(x(p[0] + 2), y(p[1])) else lineTo(x(p[0] + 2), y(p[1])) } }, ink.ink, style = trace(2.4.dp.toPx()))
+            drawPath(Path().apply { some.forEachIndexed { i, p -> if (i == 0) moveTo(x(p[0] + 2), y(p[1])) else lineTo(x(p[0] + 2), y(p[1])) } }, heat(ink) { bottom - (it - lo) / (hi - lo) * bottom }, style = trace(2.4.dp.toPx()))
         }
         val top = some.maxBy { it[3] }
         if (drawn == 1f) { val c = Offset(x(top[0] + 2), y(top[3])); drawCircle(ink.pen, 4.dp.toPx(), c); put(m, "${top[3]} lpm", c + Offset(8.dp.toPx(), -8.dp.toPx()), Type.printBold.copy(color = ink.pen)) }

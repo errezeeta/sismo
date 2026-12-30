@@ -55,4 +55,15 @@ class ReadingTest {
     @Test fun versions() {
         assertTrue(Updater.isNewer("1.10.0", "1.9.3")); assertFalse(Updater.isNewer("1.0.0", "1.0.0")); assertFalse(Updater.isNewer("raro", "1.0.0"))
     }
+
+    @Test fun theGoalHasItsMinute() {
+        val steps = listOf(listOf(-60, 5000), listOf(480, 3000), listOf(495, 3000), listOf(1200, 1000))
+        assertEquals(510, reached(steps, 7000, 6000)) // la víspera no cuenta
+        assertNull(reached(steps, 5999, 6000)); assertNull(reached(steps, null, 6000)); assertNull(reached(emptyList(), 9000, 6000))
+        assertEquals(1215, reached(steps, 9000, 8000)) // el total manda aunque los tramos se queden cortos
+    }
+    @Test fun trendSmoothsAndSkipsWhereThereIsLittle() {
+        assertEquals(listOf(2.0, 4.0, 4.0), trend(listOf(1.0, 3.0, 2.0, 7.0, 3.0), 1).subList(1, 4))
+        assertEquals(listOf(null, null, null), trend(listOf(null, 5.0, null), 1))
+    }
 }

@@ -6,6 +6,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.*
@@ -42,6 +43,15 @@ val Carbon = Ink(
     true, Color(0xFF14112C), Color(0xFF1F1B40), Color(0xFF332D61), Color(0xFFFFF3DA), Color(0xFFABA3CE),
     Color(0xFFFF7A70), Color(0xFF14112C), Color(0xFFA197FF), Color(0xFF5AD6A8),
 )
+
+/** La luz que da en el papel a cada hora: amanece rosado, a mediodía es neutra y atardece anaranjada. */
+fun Ink.light(minute: Int): Color {
+    val dawn = if (night) Color(0xFF33203F) else Color(0xFFFFE8DC); val dusk = if (night) Color(0xFF3B1F35) else Color(0xFFFFE3BC)
+    val stops = listOf(0 to paper, 300 to paper, 450 to dawn, 690 to paper, 990 to paper, 1200 to dusk, 1380 to paper, 1440 to paper)
+    val i = stops.indexOfLast { it.first <= minute.coerceIn(0, 1439) }
+    val (a, from) = stops[i]; val (b, to) = stops[i + 1]
+    return lerp(from, to, (minute.coerceIn(0, 1439) - a).toFloat() / (b - a))
+}
 val LocalInk = staticCompositionLocalOf { Paper }
 
 private fun face(weight: Int, width: Float, size: Float) = Font(

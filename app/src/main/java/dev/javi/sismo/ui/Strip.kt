@@ -20,24 +20,32 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.javi.sismo.*
 import dev.javi.sismo.data.*
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -46,6 +54,8 @@ import kotlin.math.roundToInt
 class Trace(
     val inside: Inside, val night: Night?, val workouts: List<Workout>, val now: Int?,
     val notes: List<Pair<Int, Note>> = emptyList(), ghost: Inside? = null,
+    /** Cuándo llegaste al objetivo y con cuántos pasos. */
+    val goal: Pair<Int, Int>? = null,
 ) {
     val from = minOf(0, night?.start ?: 0)
     val until = now ?: 1440
@@ -77,7 +87,7 @@ private fun runs(pulse: List<List<Int>>): List<List<List<Int>>> {
  * con inercia, y arriba se lee lo que hay debajo de la aguja.
  */
 @Composable
-fun Strip(trace: Trace, key: Any, modifier: Modifier = Modifier, below: @Composable (Int) -> Unit = {}) {
+fun Strip(trace: Trace, key: Any, modifier: Modifier = Modifier, loading: Boolean = false, cheer: Boolean = false, onCheer: () -> Unit = {}, below: @Composable (Int) -> Unit = {}) {
     val ink = LocalInk.current
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
@@ -99,6 +109,24 @@ fun Strip(trace: Trace, key: Any, modifier: Modifier = Modifier, below: @Composa
         at.animateTo(minute.coerceIn(trace.from.toFloat(), trace.until.toFloat()), tween(650, easing = CubicBezierEasing(.3f, 0f, .15f, 1f)))
         haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
     }
+    // El sello se estampa una sola vez; después ya está en el papel.
+    val seen = LocalSeen.current
+    val stamp = remember(key) { Animatable(if (cheer) 0f else 1f) }
+    val cheered by rememberUpdatedState(onCheer)
+    var width by remember { mutableIntStateOf(0) }
+    LaunchedEffect(key, trace.goal != null, seen, width > 0) {
+        val goal = trace.goal ?: return@LaunchedEffect
+        if (!seen || width == 0 || stamp.value == 1f) return@LaunchedEffect
+        try {
+            delay(1300) // que el papel llegue antes a su sitio
+            val was = at.value; val away = (was - goal.first) * scale > width / 2 - with(density) { 120.dp.toPx() }
+            if (away) at.animateTo(goal.first.toFloat(), tween(700, easing = CubicBezierEasing(.3f, 0f, .15f, 1f)))
+            stamp.animateTo(1f, tween(210, easing = CubicBezierEasing(.6f, 0f, 1f, .7f)))
+            haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+            if (away) { delay(1100); at.animateTo(was, tween(800, easing = CubicBezierEasing(.3f, 0f, .15f, 1f))) }
+        } finally { if (stamp.value > 0f || !seen) withContext(NonCancellable) { stamp.snapTo(1f) }; if (stamp.value == 1f) cheered() }
+    }
+    val head by sweeping(loading, 2100)
     val under = trace.pulseAt(at.value.roundToInt())
     val beat = heartbeat(under?.get(1), key)
 
@@ -106,7 +134,7 @@ fun Strip(trace: Trace, key: Any, modifier: Modifier = Modifier, below: @Composa
         Readout(trace, at.value.roundToInt())
         Box {
         Canvas(
-            Modifier.fillMaxWidth().height(286.dp)
+            Modifier.fillMaxWidth().height(286.dp).onSizeChanged { width = it.width }
                 // Dos dedos: del día entero a un rato concreto.
                 .pointerInput(Unit) {
                     awaitEachGesture {
@@ -141,7 +169,9 @@ fun Strip(trace: Trace, key: Any, modifier: Modifier = Modifier, below: @Composa
             val top = 22.dp.toPx(); val bottom = size.height - 22.dp.toPx()
             grid(ink, shift, top = top, bottom = bottom)
             holes(ink, shift, 11.dp.toPx()); holes(ink, shift, size.height - 11.dp.toPx())
+            if (trace.goal != null && stamp.value > 0f) goalStamp(measure, ink, trace.goal.second, Offset(trace.goal.first * scale - shift, top + 66.dp.toPx()), stamp.value)
             paint(trace, ink, scale, shift, top, bottom)
+            if (loading) sweep(ink.pen, head, top + (bottom - top) * .56f, 60.dp.toPx(), 3, 2.4.dp)
             // Lo apuntado, escrito a boli sobre el papel.
             trace.notes.forEachIndexed { i, (m, note) ->
                 val x = m * scale - shift; val y = top + (46 + 16 * (i % 2)).dp.toPx()
@@ -164,17 +194,20 @@ fun Strip(trace: Trace, key: Any, modifier: Modifier = Modifier, below: @Composa
             }
             // La aguja
             val x = size.width / 2
-            drawLine(ink.pen, Offset(x, top), Offset(x, bottom), 1.5.dp.toPx())
+            if (!loading) drawLine(ink.pen, Offset(x, top), Offset(x, bottom), 1.5.dp.toPx())
         }
         // Aparte, para que latir no obligue a repintar la tira.
         if (under != null) Canvas(Modifier.matchParentSize().graphicsLayer().clearAndSetSemantics {}) {
             val c = Offset(size.width / 2, yOf(under[1].toFloat(), trace, 22.dp.toPx(), size.height - 22.dp.toPx()))
-            drawCircle(ink.pen, (7 + 13 * beat.value).dp.toPx(), c, alpha = .26f * beat.value)
-            drawCircle(ink.paper, 8.dp.toPx(), c); drawCircle(ink.pen, (5.5f + 1.8f * beat.value).dp.toPx(), c)
+            val swell = thump(beat.value)
+            // Cada latido manda una onda, como un temblor visto desde arriba.
+            if (beat.value > .06f) (beat.value - .06f).let { p -> drawCircle(ink.pen, (8 + 30 * (1 - (1 - p) * (1 - p))).dp.toPx(), c, alpha = .5f * (1 - p) * (1 - p), style = trace((2.4f * (1 - p)).coerceAtLeast(.4f).dp.toPx())) }
+            drawCircle(ink.pen, (7 + 8 * swell).dp.toPx(), c, alpha = .22f * swell)
+            drawCircle(ink.paper, 8.dp.toPx(), c); drawCircle(ink.pen, (5.5f + 1.8f * swell).dp.toPx(), c)
         }
         }
         Whole(trace, at.value) { go(it) }
-        val places = remember(trace) { moments(trace.pulse.filter { it[0] >= trace.from }, trace.steps, trace.night, trace.workouts, trace.now) + trace.notes.map { (m, n) -> Moment(n.kind.label, m, "nota") } }
+        val places = remember(trace) { moments(trace.pulse.filter { it[0] >= trace.from }, trace.steps, trace.night, trace.workouts, trace.now) + trace.notes.map { (m, n) -> Moment(n.kind.label, m, "nota") } + listOfNotNull(trace.goal?.let { Moment("Objetivo", it.first.coerceAtMost(trace.until), "${number(it.second.toDouble())} pasos") }) }
         if (places.size > 1) Moments(places, at.value.roundToInt()) { go(it.toFloat()) }
         below(at.value.roundToInt())
     }
@@ -236,6 +269,26 @@ private inline fun scaleMarks(t: Trace, top: Float, bottom: Float, mark: (Int, F
     while (v < t.high) { if (v > t.low) mark(v, yOf(v.toFloat(), t, top, bottom)); v += step }
 }
 
+/** La tinta se calienta al subir de pulsaciones: normal hasta 95 y roja desde 145. */
+internal inline fun heat(ink: Ink, y: (Float) -> Float): Brush { val hot = y(145f); val calm = y(95f); return Brush.verticalGradient(listOf(ink.pen, ink.ink), hot, calm) }
+
+/** El sello del objetivo, con la tinta un poco gastada. Su borde derecho cae a la hora en que llegaste. */
+private fun DrawScope.goalStamp(m: TextMeasurer, ink: Ink, goal: Int, at: Offset, down: Float) {
+    val w = 116.dp.toPx(); val h = 46.dp.toPx(); val c = Offset(at.x - w * .56f, at.y)
+    if (c.x < -w || c.x > size.width + w) return
+    withTransform({ rotate(-7f, c); scale(1 + 1.3f * (1 - down), 1 + 1.3f * (1 - down), c) }) {
+        val color = ink.move.copy(alpha = .85f * down); val o = c - Offset(w / 2, h / 2); val gap = 3.5.dp.toPx()
+        drawRoundRect(color, o, Size(w, h), CornerRadius(5.dp.toPx()), trace(2.2.dp.toPx()))
+        drawRoundRect(color, o + Offset(gap, gap), Size(w - 2 * gap, h - 2 * gap), CornerRadius(3.dp.toPx()), trace(.8.dp.toPx()))
+        val a = m.measure("OBJETIVO", Type.printBold.copy(color = color, fontSize = 9.sp, letterSpacing = 2.sp)); val b = m.measure(number(goal.toDouble()), Type.value.copy(color = color, fontSize = 21.sp, lineHeight = 22.sp))
+        val y = c.y - (a.size.height + b.size.height) / 2f
+        drawText(a, topLeft = Offset(c.x - a.size.width / 2f, y + 1.dp.toPx())); drawText(b, topLeft = Offset(c.x - b.size.width / 2f, y + a.size.height - 1.dp.toPx()))
+        // Donde el tampón no apoyó bien.
+        val r = kotlin.random.Random(4)
+        repeat(46) { drawCircle(ink.paper, (.4f + r.nextFloat() * 1.1f).dp.toPx(), o + Offset(r.nextFloat() * w, r.nextFloat() * h), alpha = .8f * down) }
+    }
+}
+
 internal fun DrawScope.paint(t: Trace, ink: Ink, scale: Float, shift: Float, top: Float, bottom: Float, line: Float = 2f) {
     fun x(m: Int) = m * scale - shift
     fun seen(a: Int, b: Int) = x(b) >= 0 && x(a) <= size.width
@@ -274,7 +327,7 @@ internal fun DrawScope.paint(t: Trace, ink: Ink, scale: Float, shift: Float, top
         }
         drawPath(range, ink.ink.copy(alpha = .13f))
         val path = Path().apply { part.forEachIndexed { i, p -> yOf(p[1].toFloat(), t, top, bottom).let { if (i == 0) moveTo(x(p[0] + 2), it) else lineTo(x(p[0] + 2), it) } } }
-        drawPath(path, ink.ink, style = trace(line.dp.toPx()))
+        drawPath(path, heat(ink) { yOf(it, t, top, bottom) }, style = trace(line.dp.toPx()))
     }
 }
 
@@ -305,6 +358,6 @@ internal fun DrawScope.wholeDay(trace: Trace, ink: Ink) {
     trace.night?.let { drawRect(ink.sleep.copy(alpha = .28f), Offset(x(it.start), h * .72f), Size(x(it.end) - x(it.start), h * .28f)) }
     trace.steps.filter { it[0] >= trace.from }.forEach { (m, n) -> (h * .5f * n / trace.mostSteps).let { drawRect(ink.move.copy(alpha = .75f), Offset(x(m), h - it), Size(15 / span * size.width, it)) } }
     runs(trace.pulse.filter { it[0] >= trace.from }).forEach { run ->
-        drawPath(Path().apply { run.forEachIndexed { i, p -> wholeY(trace, p[1]).let { if (i == 0) moveTo(x(p[0]), it) else lineTo(x(p[0]), it) } } }, ink.ink.copy(alpha = .75f), style = trace(1.2.dp.toPx()))
+        drawPath(Path().apply { run.forEachIndexed { i, p -> wholeY(trace, p[1]).let { if (i == 0) moveTo(x(p[0]), it) else lineTo(x(p[0]), it) } } }, heat(ink) { h * .8f * (1 - (it - trace.low) / (trace.high - trace.low)) }, alpha = .75f, style = trace(1.2.dp.toPx()))
     }
 }

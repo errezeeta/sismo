@@ -30,6 +30,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -118,14 +119,18 @@ fun Root(state: State, actions: Actions, onAlert: (Alert, Boolean) -> Unit, firs
                             CompositionLocalProvider(LocalSeen provides (pager.currentPage == page)) {
                                 Inked(dark || t == Tab.NIGHT) {
                                     val pull = rememberPullToRefreshState()
+                                    // Solo se abre hueco cuando tiras tú; si se actualiza sola, basta un hilo.
+                                    var pulled by remember { mutableStateOf(false) }
                                     PullToRefreshBox(
-                                        state.busy, actions::refresh, Modifier.fillMaxSize().background(LocalInk.current.paper), pull,
-                                        indicator = { Refreshing(state.busy, { pull.distanceFraction }, Modifier.align(Alignment.TopCenter).padding(top = top)) },
+                                        pulled, { pulled = true; actions.refresh() }, Modifier.fillMaxSize().background(if (t == Tab.DAY && state.date == state.today) LocalInk.current.light(now.hour * 60 + now.minute) else LocalInk.current.paper), pull,
+                                        indicator = { Refreshing(pulled, state.busy && (pulled || !state.first), state.trouble != null, { pull.distanceFraction }, Modifier.align(Alignment.TopCenter).padding(top = top)) { pulled = false } },
                                     ) {
+                                        Box(Modifier.graphicsLayer { translationY = SLACK.toPx() * pull.distanceFraction.coerceIn(0f, 1.15f) }) {
                                         when (t) {
                                             Tab.DAY -> DayScreen(state, actions, now.toLocalTime(), scroll, top, { sheet = SETTINGS }, { sheet = sheetOf(it) }) { open(it, t) }
                                             Tab.NIGHT -> NightScreen(state, actions, scroll, top) { open(it, t) }
                                             Tab.TREND -> TrendScreen(state, metric, { metric = it; origin = null }, days, { days = it }, scroll, top, { sheet = it }) { actions.show(it); go(if (metric == Metric.SLEEP) Tab.NIGHT else Tab.DAY) }
+                                        }
                                         }
                                     }
                                 }
