@@ -4,7 +4,9 @@
 
 A seismograph, pointed inwards. It takes what a Fitbit Air measures and writes it on a strip of paper you pull along with your finger.
 
-This is one whole day:
+![Four screens of Sismo: day, night, week and trends](docs/sismo.png)
+
+It all starts with the strip. This is one whole day:
 
 ![A day on one strip: sleep, heart rate and steps, from midnight to midnight](docs/day.png)
 
