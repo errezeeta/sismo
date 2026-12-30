@@ -91,6 +91,8 @@ interface Actions {
     fun peek(dates: List<LocalDate>) = Unit
     fun share(card: Card) = Unit
     fun cheered(date: LocalDate) = Unit
+    /** Abre la app de la pulsera, que es lo único que la hace enviar lo último. */
+    fun band() = Unit
 }
 
 class Model(app: Application) : AndroidViewModel(app), Actions {
@@ -102,6 +104,8 @@ class Model(app: Application) : AndroidViewModel(app), Actions {
     private var ticking: Job? = null
     private var behind: Job? = null
     private var checkedAt = 0L
+    /** Cuándo se ha mandado sincronizar la pulsera. */
+    private var askedAt = 0L
 
     init {
         viewModelScope.launch {
@@ -119,7 +123,7 @@ class Model(app: Application) : AndroidViewModel(app), Actions {
     private var visible = false
     fun foreground(on: Boolean) { visible = on; ticking?.cancel(); if (on && _state.value.connected != null) start() }
 
-    /** Con la app a la vista, los datos se renuevan solos cada cinco minutos. */
+    /** Con la app a la vista, los datos se renuevan solos cada dos minutos; recién sincronizada la pulsera, cada 20 segundos. */
     private fun start() {
         if (!visible) return
         ticking?.cancel()
@@ -129,8 +133,8 @@ class Model(app: Application) : AndroidViewModel(app), Actions {
             while (true) {
                 val today = LocalDate.now()
                 _state.update { if (it.today == today) it else it.copy(today = today, date = if (it.date == it.today) today else it.date) }
-                if (_state.value.connected == true && System.currentTimeMillis() - _state.value.book.syncedAt > 2 * 60_000) refresh()
-                delay(5 * 60_000)
+                if (_state.value.connected == true && System.currentTimeMillis() - _state.value.book.syncedAt > 15_000) refresh()
+                delay(if (System.currentTimeMillis() - askedAt < 2 * 60_000) 20_000 else 2 * 60_000)
             }
         }
     }
@@ -242,6 +246,13 @@ class Model(app: Application) : AndroidViewModel(app), Actions {
                 }
             }
         }
+    }
+
+    override fun band() {
+        val open = app.packageManager.getLaunchIntentForPackage("com.fitbit.FitbitMobile")
+        if (open == null) { say("No encuentro la app de Fitbit en este móvil."); return }
+        askedAt = System.currentTimeMillis()
+        app.startActivity(open.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
     override fun cheered(date: LocalDate) { if (prefs.cheered != date.toString()) { prefs.cheered = date.toString(); _state.update { it.copy(cheered = date.toString()) } } }

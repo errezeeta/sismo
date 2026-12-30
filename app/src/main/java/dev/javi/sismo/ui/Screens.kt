@@ -3,6 +3,7 @@ package dev.javi.sismo.ui
 import androidx.compose.animation.*
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateIntAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ScrollState
@@ -28,6 +29,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -82,14 +84,43 @@ fun DayBar(state: State, actions: Actions, card: Card?, onSettings: (() -> Unit)
     fun step(days: Long) { haptic.performHapticFeedback(HapticFeedbackType.SegmentTick); actions.show(state.date.plusDays(days)) }
     Row(Modifier.fillMaxWidth().padding(start = EDGE, end = 8.dp, top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Say(dayTitle(state.date, state.today), Type.title, modifier = Modifier.semantics { heading() }, lines = 1)
-            Say(daySubtitle(state.date, state.today), Type.print, ink.soft)
+            Turning(state.date, state.today)
         }
         IconButton({ step(-1) }) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Día anterior", tint = ink.ink) }
         val last = state.date >= state.today
         IconButton({ step(1) }, enabled = !last) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Día siguiente", tint = if (last) ink.coarse else ink.ink) }
         if (card != null) IconButton({ actions.share(card) }) { Icon(Icons.Filled.Share, "Compartir", tint = ink.ink) }
         if (onSettings != null) IconButton(onSettings) { Icon(Icons.Filled.Settings, "Ajustes", tint = ink.ink) }
+    }
+}
+
+/** El día, como en un panel de estación: cada letra gira hacia donde vas en el tiempo. */
+@Composable
+private fun Turning(date: LocalDate, today: LocalDate) {
+    val ink = LocalInk.current
+    var last by remember { mutableStateOf(date) }; var way by remember { mutableIntStateOf(1) }
+    if (date != last) { way = if (date > last) 1 else -1; last = date }
+    val title = dayTitle(date, today)
+    Row(Modifier.clearAndSetSemantics { heading(); text = androidx.compose.ui.text.AnnotatedString(title) }) {
+        // De más si el nombre es corto: así las letras que sobran también se van girando.
+        for (i in 0 until 14) AnimatedContent(
+            title.getOrNull(i)?.toString().orEmpty(),
+            transitionSpec = {
+                val d = i * 22; val turn = way
+                (slideInVertically(spring(dampingRatio = .68f, stiffness = 420f)) { it * turn } + fadeIn(tween(130, d))) togetherWith (slideOutVertically(tween(170, d / 2)) { -it * turn } + fadeOut(tween(110, d / 2))) using SizeTransform(clip = true) { _, _ -> tween(190) }
+            }, label = "letra",
+        ) { Say(it, Type.title, lines = 1) }
+    }
+    AnimatedContent(daySubtitle(date, today), Modifier.clip(androidx.compose.ui.graphics.RectangleShape), transitionSpec = { (slideInVertically(tween(260, 90)) { it * way } + fadeIn(tween(200, 90))) togetherWith (slideOutVertically(tween(160)) { -it * way } + fadeOut(tween(120))) using SizeTransform(clip = true) }, label = "fecha") { Say(it, Type.print, ink.soft, lines = 1) }
+}
+
+/** La pulsera va con retraso: hasta cuándo ha enviado y cómo adelantarlo. */
+@Composable
+private fun Late(heard: Int, onBand: () -> Unit) {
+    val ink = LocalInk.current
+    Row(Modifier.fillMaxWidth().padding(start = EDGE, end = EDGE - 10.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Say("La pulsera ha enviado hasta las ${clock(heard)}", color = ink.soft, modifier = Modifier.weight(1f))
+        Word("Sincronizar", ink.pen, onBand)
     }
 }
 
@@ -100,12 +131,13 @@ fun DayScreen(state: State, actions: Actions, now: LocalTime, scroll: ScrollStat
     val today = state.date == state.today
     DayBar(state, actions, Card.Today(state.date), onSettings)
     if (state.book.days.isNotEmpty()) WeekStrip(state, actions::show)
-    Say(if (state.first) "Trayendo tus datos de Google…" else headline(state.book, state.date, state.today), Type.lead, modifier = Modifier.padding(horizontal = EDGE, vertical = 14.dp))
-    remember(state.book, state.today, today) { if (today) strain(state.book, state.today) else null }?.let { Say(it, Type.strong, ink.pen, Modifier.padding(horizontal = EDGE).padding(bottom = 14.dp)) }
-    val inside = state.inside[key]
-    val night = state.book.night(key)
+    // Con sitio para tres renglones siempre: al pasar de un día a otro, la tira no se mueve bajo el dedo.
+    AnimatedContent(
+        if (state.first) "Trayendo tus datos de Google…" else headline(state.book, state.date, state.today), Modifier.padding(horizontal = EDGE, vertical = 14.dp),
+        transitionSpec = { fadeIn(tween(260, 60)) togetherWith fadeOut(tween(120)) }, label = "titular",
+    ) { Say(it, Type.lead, modifier = Modifier.fillMaxWidth().heightIn(min = with(LocalDensity.current) { 78.sp.toDp() })) }
     val workouts = remember(state.book, key) { state.book.workouts.filter { it.date == key } }
-    val minute = if (today) now.hour * 60 + now.minute else null
+    val minute = now.hour * 60 + now.minute
     val notes = remember(state.notes, state.date) { marks(state.notes, state.date) }
     // A cuántos días está el calco: al cambiar de día, sigue a la misma distancia.
     var back by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -113,12 +145,31 @@ fun DayScreen(state: State, actions: Actions, now: LocalTime, scroll: ScrollStat
     LaunchedEffect(ghost) { ghost?.let { actions.peek(listOf(it)) } }
     val under = ghost?.let { state.inside[it.toString()] }
     val steps = state.book.day(key)?.steps
-    val goal = remember(inside, steps, state.goal) { reached(inside?.steps.orEmpty(), steps, state.goal)?.let { it to state.goal } }
-    val trace = remember(inside, night, workouts, minute, notes, under, goal) { Trace(inside ?: Inside(key), night, workouts, minute, notes, under, goal) }
-    Strip(trace, key, loading = inside == null && state.trouble == null, cheer = today && state.cheered != key, onCheer = { if (today) actions.cheered(state.date) }) { NoteBar(it, state.date, notes, actions, if (ghost == null) ({ back = 7 }) else null) }
+    // Los días de al lado, listos antes de que el papel llegue a ellos.
+    LaunchedEffect(state.date) { actions.peek(listOf(-1L, 1L, -2L).map(state.date::plusDays).filter { it <= state.today }) }
+    val traces = remember(state.inside, state.book, state.notes, state.goal, state.today, minute, under, state.date) {
+        val made = HashMap<LocalDate, Trace>()
+        return@remember { d: LocalDate ->
+            made.getOrPut(d) {
+                val k = d.toString(); val inside = state.inside[k]
+                Trace(
+                    inside ?: Inside(k), state.book.night(k), state.book.workouts.filter { it.date == k }, if (d == state.today) minute else null, marks(state.notes, d),
+                    if (d == state.date) under else null, reached(inside?.steps.orEmpty(), state.book.day(k)?.steps, state.goal)?.let { it to state.goal },
+                )
+            }
+        }
+    }
+    val trace = traces(state.date)
+    val oldest = remember(state.book) { state.book.days.firstOrNull()?.let { LocalDate.parse(it.date) } ?: state.today }
+    val late = if (today) trace.heard?.takeIf { minute - it >= 10 } else null
+    Strip(
+        state.date, state.today, oldest, traces, loading = { it.toString() !in state.inside && state.trouble == null },
+        cheer = state.cheered != state.today.toString(), onCheer = { actions.cheered(state.today) }, onDate = actions::show,
+    ) { if (late != null) Late(late, actions::band); NoteBar(it, state.date, notes, actions, if (ghost == null) ({ back = 7 }) else null) }
+    remember(state.book, state.today, today) { if (today) strain(state.book, state.today) else null }?.let { Say(it, Type.strong, ink.pen, Modifier.padding(horizontal = EDGE, vertical = 10.dp)) }
     if (ghost != null) GhostBar(ghost, state.date) { g -> back = g?.let { java.time.temporal.ChronoUnit.DAYS.between(it, state.date) } }
     if (trace.pulse.isEmpty()) Say(
-        if (inside == null && state.trouble == null) "Trayendo la tira de este día…" else "La pulsera no ha enviado pulso de este día.",
+        if (key !in state.inside && state.trouble == null) "Trayendo la tira de este día…" else "La pulsera no ha enviado pulso de este día.",
         Type.body, ink.soft, Modifier.padding(horizontal = EDGE, vertical = 8.dp),
     )
     workouts.forEach { w -> WorkoutRow(w, null) { onWorkout(w) } }

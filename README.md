@@ -27,8 +27,8 @@ Resulta que ese aparato ya existía. Se llama sismógrafo: un papel que se mueve
 
 | | |
 |---|---|
-| **Día** | Pulso, pasos, sueño y entrenos en una sola tira. La línea se pone roja cuando te sube el pulso, y al llegar a tus pasos cae un sello a la hora exacta. Es la única fiesta que monta la app. |
-| **Noche** | Un relieve: cumbres cuando te despiertas, valles en el sueño profundo. Se lee pasando el dedo. |
+| **Día** | Pulso, pasos, sueño y entrenos en una sola tira que sigue de un día a otro sin cortes. La línea se pone roja cuando te sube el pulso, y al llegar a tus pasos cae un sello a la hora exacta. Es la única fiesta que monta la app. |
+| **Noche** | Cuatro calles, de despierto a profundo, con el pulso escrito debajo. Se lee pasando el dedo. |
 | **Evolución** | Once medidas en 7, 30 o 90 días. La tendencia delante y los días sueltos detrás, para que un martes malo no parezca una tragedia. |
 | **Tu semana** | Un renglón por día, como en un observatorio, y **una sola cosa** en la que fijarte. |
 | **Qué te sienta bien** | Anotas a boli el café, el alcohol o el estrés, y Sismo mira qué tienen en común tus mejores noches. |

@@ -42,7 +42,7 @@ import kotlin.math.roundToInt
 
 internal fun pulseOf(night: Night, inside: Inside?) = inside?.pulse.orEmpty().filter { it.size == 4 && it[0] in night.start..night.end }
 
-/** La noche como un relieve: arriba, despierto; los valles, sueño profundo. Con el dedo se lee cada minuto. */
+/** La noche por fases, con el pulso debajo. Con el dedo se lee cada rato. */
 @Composable
 internal fun Relief(night: Night, inside: Inside?, lit: Stage?) {
     val ink = LocalInk.current
@@ -54,12 +54,14 @@ internal fun Relief(night: Night, inside: Inside?, lit: Stage?) {
     var at by remember(night.date) { mutableStateOf<Int?>(null) }
     val stage = at?.let(night::stageAt)
     LaunchedEffect(stage) { if (stage != null) haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick) }
+    LaunchedEffect(lit) { if (lit != null) at = null } // o el dedo, o la fase
     val glow by animateFloatAsState(if (lit == null) 0f else 1f, tween(260), label = "encendida")
     // Al apagarse, sigue siendo la misma fase hasta que se funde.
     var last by remember { mutableStateOf(lit) }
     if (lit != null) last = lit
+    val touch by animateFloatAsState(if (at == null) 0f else 1f, tween(180), label = "dedo")
     Canvas(
-        Modifier.fillMaxWidth().height(if (pulse.size > 3 || inside == null) 300.dp else 220.dp)
+        Modifier.fillMaxWidth().height(if (pulse.size > 3 || inside == null) 340.dp else 230.dp)
             .pointerInput(night.date, night.start, night.end) {
                 fun minute(x: Float) = (night.start + (x - EDGE.toPx()) / (size.width - 2 * EDGE.toPx()) * (night.end - night.start)).roundToInt().coerceIn(night.start, night.end - 1)
                 awaitEachGesture {
@@ -70,54 +72,71 @@ internal fun Relief(night: Night, inside: Inside?, lit: Stage?) {
                 }
             }
             .semantics { contentDescription = "Fases del sueño: $said"; at?.let { stateDescription = reading(night, pulse, it) } },
-    ) { hypnogram(measure, ink, night, pulse, drawn, last, glow, at, pulse.size > 3 || inside == null) }
+    ) { hypnogram(measure, ink, night, pulse, drawn, last, glow, at, touch, pulse.size > 3 || inside == null) }
     val lowest = pulse.minByOrNull { it[1] }
     if (lowest != null) Say("La línea es tu pulso. El más bajo, ${lowest[1]} lpm a las ${clock(lowest[0])}.", Type.body, ink.soft, Modifier.padding(horizontal = EDGE).padding(top = 6.dp, bottom = 10.dp))
 }
 private fun pulseAt(pulse: List<List<Int>>, minute: Int) = pulse.minByOrNull { abs(it[0] + 2 - minute) }?.takeIf { abs(it[0] + 2 - minute) <= 8 }
-private fun reading(night: Night, pulse: List<List<Int>>, m: Int) = listOfNotNull(clock(m), night.stageAt(m)?.label, pulseAt(pulse, m)?.let { "${it[1]} lpm" }).joinToString(" · ")
+private fun reading(night: Night, pulse: List<List<Int>>, m: Int) = listOfNotNull(clock(m), night.segments.firstOrNull { m in it.from until it.to }?.let { "${stageOf(it.stage).label}, ${duration(it.to - it.from)}" }, pulseAt(pulse, m)?.let { "${it[1]} lpm" }).joinToString(" · ")
 
-internal fun DrawScope.hypnogram(measure: TextMeasurer, ink: Ink, night: Night, pulse: List<List<Int>>, drawn: Float, lit: Stage? = null, glow: Float = 0f, at: Int? = null, roomy: Boolean = pulse.size > 3) {
+/**
+ * Cuatro calles, una por fase, de despierto a profundo. Cada rato es una pieza de su color y un hilo la une con la
+ * siguiente; debajo, el pulso. [touch] va de 0 a 1 cuando hay un dedo encima: el rato que señala crece y el resto se aparta.
+ */
+internal fun DrawScope.hypnogram(measure: TextMeasurer, ink: Ink, night: Night, pulse: List<List<Int>>, drawn: Float, lit: Stage? = null, glow: Float = 0f, at: Int? = null, touch: Float = 0f, roomy: Boolean = pulse.size > 3) {
     val span = (night.end - night.start).coerceAtLeast(1).toFloat()
     val bottom = size.height - 20.dp.toPx(); val head = 26.dp.toPx() // aire para la lectura del dedo
-    grid(ink, bottom = bottom)
     val left = EDGE.toPx(); val w = size.width - 2 * left
     fun x(m: Int) = left + (m - night.start) / span * w
-    val deck = if (roomy) head + (bottom - head) * .68f else bottom - 6.dp.toPx()
-    val lane = (deck - head) / 4
-    fun y(s: Stage) = head + lane * (s.ordinal + .3f)
-    // Los colores van por altura: al bajar de fase, uno se funde en el siguiente.
-    val strata = Brush.verticalGradient(0f to ink.of(Stage.AWAKE), .27f to ink.of(Stage.REM), .4f to ink.of(Stage.REM), .62f to ink.of(Stage.LIGHT), .74f to ink.of(Stage.LIGHT), 1f to ink.of(Stage.DEEP), startY = y(Stage.AWAKE), endY = y(Stage.DEEP))
-    val tops = mutableListOf<Path>(); val lands = mutableListOf<Path>()
-    val groups = mutableListOf<MutableList<Segment>>()
-    night.segments.forEach { s -> if (groups.isEmpty() || s.from - groups.last().last().to > 5) groups += mutableListOf(s) else groups.last() += s }
-    groups.forEach { g ->
-        fun contour() = Path().apply {
-            moveTo(x(g[0].from), y(stageOf(g[0].stage)))
-            g.zipWithNext { a, b ->
-                val c = x(b.from); val ya = y(stageOf(a.stage)); val yb = y(stageOf(b.stage))
-                // La ladera nunca se come más de media fase: los despertares cortos siguen siendo picos.
-                val r = 9.dp.toPx(); val ra = minOf(r, (x(a.to) - x(a.from)) / 2); val rb = minOf(r, (x(b.to) - x(b.from)) / 2)
-                lineTo(c - ra, ya); cubicTo(c, ya, c, yb, c + rb, yb)
-            }
-            lineTo(x(g.last().to), y(stageOf(g.last().stage)))
-        }
-        tops += contour(); lands += contour().apply { lineTo(x(g.last().to), deck); lineTo(x(g[0].from), deck); close() }
+    val deck = if (roomy) head + (bottom - head) * .7f else bottom - 4.dp.toPx()
+    val lane = (deck - head) / 4; val tall = minOf(lane - 24.dp.toPx(), 22.dp.toPx()).coerceAtLeast(lane * .3f)
+    fun y(s: Stage) = head + lane * (s.ordinal + 1) - tall / 2 - 4.dp.toPx()
+    val every = if (span > 420) 2 else 1
+    val hours = (Math.floorDiv(night.start + 59, 60)..Math.floorDiv(night.end, 60)).filter { Math.floorMod(it, every) == 0 }
+    hours.forEach { drawLine(ink.fine, Offset(x(it * 60), head), Offset(x(it * 60), bottom), 1.dp.toPx()) }
+    Stage.entries.forEach { s ->
+        val base = head + lane * (s.ordinal + 1)
+        drawLine(ink.coarse, Offset(left, base), Offset(size.width - left, base), 1f)
+        put(measure, s.label, Offset(left, base - lane + 2.dp.toPx()), Type.print.copy(color = if (lit == s && glow > .5f) ink.ink else ink.soft))
     }
-    clipRect(right = size.width * drawn) {
-        val calm = 1 - .78f * glow
-        fun land(alpha: Float) { lands.forEach { drawPath(it, strata, alpha = (if (ink.night) .5f else .42f) * alpha) }; tops.forEach { drawPath(it, strata, alpha = alpha, style = trace(3.dp.toPx())) } }
-        land(calm)
-        if (lit != null && glow > 0f) clipPath(Path().apply { night.segments.forEach { if (stageOf(it.stage) == lit) addRect(Rect(x(it.from), 0f, x(it.to).coerceAtLeast(x(it.from) + 2.dp.toPx()), deck)) } }) {
-            lands.forEach { drawPath(it, ink.of(lit), alpha = .8f * glow) }; tops.forEach { drawPath(it, ink.of(lit), alpha = glow, style = trace(3.6.dp.toPx())) }
+    /** Cuánto se ve cada rato: lo que no miras se aparta. */
+    fun shade(s: Segment): Float {
+        val here = at != null && at in s.from until s.to
+        val byPhase = if (lit == null || stageOf(s.stage) == lit) 1f else 1 - .8f * glow
+        return minOf(byPhase, if (here) 1f else 1 - .6f * touch)
+    }
+    clipRect(right = left + (w + left) * drawn) {
+        night.segments.zipWithNext { p, n ->
+            if (n.from - p.to > 5 || p.stage == n.stage) return@zipWithNext
+            val from = stageOf(p.stage); val to = stageOf(n.stage); val c = x(n.from); val y0 = y(from); val y1 = y(to)
+            val brush = Brush.verticalGradient(listOf(ink.of(if (y0 < y1) from else to), ink.of(if (y0 < y1) to else from)), minOf(y0, y1), maxOf(y0, y1))
+            drawLine(brush, Offset(c, y0), Offset(c, y1), 1.6.dp.toPx(), alpha = .55f * minOf(shade(p), shade(n)))
+        }
+        night.segments.forEach { s ->
+            val stage = stageOf(s.stage); val here = at != null && at in s.from until s.to
+            val h = tall * (1 + if (here) .34f * touch else 0f); val x0 = x(s.from); val wide = (x(s.to) - x0).coerceAtLeast(3.dp.toPx()); val c = y(stage)
+            val r = CornerRadius(minOf(wide / 2, 5.dp.toPx())); val o = Offset(x0, c - h / 2); val area = Size(wide, h)
+            // El papel debajo, para que el hilo no se vea a través.
+            drawRoundRect(ink.paper, o, area, r); drawRoundRect(ink.of(stage), o, area, r, alpha = shade(s))
         }
         if (pulse.size > 3) {
             val lo = pulse.minOf { it[1] }; val hi = maxOf(pulse.maxOf { it[1] }, lo + 10)
-            fun py(v: Int) = bottom - 10.dp.toPx() - (v - lo).toFloat() / (hi - lo) * (bottom - deck - 26.dp.toPx())
-            drawPath(Path().apply { pulse.forEachIndexed { i, p -> if (i == 0 || p[0] - pulse[i - 1][0] > 15) moveTo(x(p[0]), py(p[1])) else lineTo(x(p[0]), py(p[1])) } }, ink.ink, style = trace(2.dp.toPx()))
+            val up = deck + 16.dp.toPx(); val down = bottom - 20.dp.toPx()
+            fun py(v: Int) = down - (v - lo).toFloat() / (hi - lo) * (down - up)
+            val runs = mutableListOf<MutableList<Offset>>()
+            pulse.forEachIndexed { i, p -> if (i == 0 || p[0] - pulse[i - 1][0] > 15) runs += mutableListOf(Offset(x(p[0]), py(p[1]))) else runs.last() += Offset(x(p[0]), py(p[1])) }
+            runs.forEach { run ->
+                // De punto medio a punto medio: la línea respira en vez de ir a saltos.
+                val line = Path().apply { moveTo(run[0].x, run[0].y); run.zipWithNext { p, n -> quadraticTo(p.x, p.y, (p.x + n.x) / 2, (p.y + n.y) / 2) }; lineTo(run.last().x, run.last().y) }
+                drawPath(Path().apply { addPath(line); lineTo(run.last().x, bottom); lineTo(run[0].x, bottom); close() }, Brush.verticalGradient(listOf(ink.pen.copy(alpha = .26f), ink.pen.copy(alpha = 0f)), up, bottom))
+                drawPath(line, ink.pen, style = trace(2.dp.toPx()))
+            }
             val low = pulse.minBy { it[1] }
-            if (at == null) { drawCircle(ink.paper, 5.5.dp.toPx(), Offset(x(low[0]), py(low[1]))); drawCircle(ink.ink, 3.5.dp.toPx(), Offset(x(low[0]), py(low[1]))) }
-            else pulseAt(pulse, at)?.let { drawCircle(ink.paper, 7.dp.toPx(), Offset(x(at), py(it[1]))); drawCircle(ink.pen, 5.dp.toPx(), Offset(x(at), py(it[1]))) }
+            if (at == null) {
+                val c = Offset(x(low[0]), py(low[1])); drawCircle(ink.paper, 5.5.dp.toPx(), c); drawCircle(ink.pen, 3.5.dp.toPx(), c)
+                val t = measure.measure("${low[1]} lpm", Type.printBold.copy(color = ink.ink))
+                drawText(t, topLeft = Offset((c.x - t.size.width / 2f).coerceIn(left, size.width - left - t.size.width), c.y + 5.dp.toPx()))
+            } else pulseAt(pulse, at)?.let { drawCircle(ink.paper, 7.dp.toPx(), Offset(x(at), py(it[1]))); drawCircle(ink.pen, 5.dp.toPx(), Offset(x(at), py(it[1]))) }
         }
     }
     if (at != null) {
@@ -127,14 +146,9 @@ internal fun DrawScope.hypnogram(measure: TextMeasurer, ink: Ink, night: Night, 
         val o = Offset((c - t.size.width / 2f - pad).coerceIn(4f, (size.width - t.size.width - 2 * pad - 4f).coerceAtLeast(4f)), 0f)
         drawRect(ink.pen, o, Size(t.size.width + 2 * pad, t.size.height + 4.dp.toPx())); drawText(t, topLeft = o + Offset(pad, 2.dp.toPx()))
     }
-    var h = Math.floorDiv(night.start + 59, 60)
-    val every = if (span > 420) 2 else 1
-    while (h * 60 < night.end) {
-        if (Math.floorMod(h, every) == 0) measure.measure(clock(h * 60), Type.print.copy(color = ink.soft)).let { t ->
-            val tx = x(h * 60) - t.size.width / 2f
-            if (tx > 0 && tx + t.size.width < size.width) drawText(t, topLeft = Offset(tx, bottom + 3.dp.toPx()))
-        }
-        h++
+    hours.forEach { h ->
+        val t = measure.measure(clock(h * 60), Type.print.copy(color = ink.soft)); val tx = x(h * 60) - t.size.width / 2f
+        if (tx > 0 && tx + t.size.width < size.width) drawText(t, topLeft = Offset(tx, bottom + 3.dp.toPx()))
     }
 }
 

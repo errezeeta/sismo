@@ -69,6 +69,37 @@ class GestureTest {
         repeat(6) { strip.performTouchInput { swipeLeft(durationMillis = 100) }; rule.waitForIdle() }
         assertEquals(Sample.NOW.toFloat(), minute(), .5f)
     }
+    /** La medianoche no es un borde: el papel sigue y la pantalla entera cambia de día con él. */
+    @Test fun thePaperGoesOnIntoThePreviousDayAndBack() {
+        val state = mutableStateOf(Sample.full()); val shown = mutableListOf<LocalDate>()
+        rule.setContent { Root(state.value, object : Actions { override fun show(date: LocalDate) { shown += date; state.value = state.value.copy(date = date) } }, { _, _ -> }, clock = ::clockAt) }
+        rule.waitForIdle(); val eve = Sample.today.minusDays(1)
+        var n = 0
+        while (state.value.date == Sample.today && n++ < 12) { strip.performTouchInput { swipeRight(durationMillis = 220) }; rule.waitForIdle() }
+        assertEquals(eve, state.value.date); assertEquals(listOf(eve), shown); assertTrue("${minute()}", minute() in 500f..1439f)
+        rule.onAllNodesWithText("Ayer")[0].assertExists()
+        while (state.value.date != Sample.today && n++ < 24) { strip.performTouchInput { swipeLeft(durationMillis = 220) }; rule.waitForIdle() }
+        assertEquals(listOf(eve, Sample.today), shown)
+        // Y si el día se elige arriba, es el papel el que viaja, sin avisar de los días por los que pasa.
+        state.value = state.value.copy(date = Sample.today.minusDays(3)); rule.waitForIdle()
+        assertEquals(2, shown.size); assertEquals(1440f, strip.fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.ProgressBarRangeInfo].range.endInclusive, 1f)
+    }
+    @Test fun theNeedleGetsOutOfTheWayWhileMoving() {
+        val state = mutableStateOf(Sample.full())
+        rule.setContent { Root(state.value, object : Actions { override fun show(date: LocalDate) { state.value = state.value.copy(date = date) } }, { _, _ -> }, clock = ::clockAt) }
+        rule.waitForIdle(); rule.mainClock.autoAdvance = false
+        strip.performTouchInput { down(center.copy(x = 80f)); repeat(8) { moveBy(androidx.compose.ui.geometry.Offset(70f, 0f)) } }; rule.mainClock.advanceTimeBy(300); shoot("aguja_1")
+        strip.performTouchInput { up() }; rule.mainClock.autoAdvance = true; rule.waitForIdle()
+        strip.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) { it(25f) }; rule.waitForIdle(); rule.mainClock.autoAdvance = false
+        strip.performTouchInput { down(center); repeat(5) { moveBy(androidx.compose.ui.geometry.Offset(40f, 0f)) } }
+        rule.mainClock.advanceTimeBy(130); shoot("aguja_2"); rule.mainClock.advanceTimeBy(120); shoot("aguja_3"); rule.mainClock.advanceTimeBy(700); shoot("aguja_4")
+    }
+    @Test fun aLateBandSaysSoAndOffersToSync() {
+        var asked = 0; val s = Sample.full()
+        rule.setContent { Root(s.copy(inside = s.inside + (Sample.today.toString() to Sample.inside(Sample.today, Sample.NOW - 25))), object : Actions { override fun band() { asked++ } }, { _, _ -> }, clock = ::clockAt) }
+        rule.waitForIdle(); shoot("retraso"); rule.onNodeWithText("hasta las 17:15", substring = true).assertExists()
+        rule.onNodeWithText("Sincronizar").reach().performClick(); assertEquals(1, asked)
+    }
     @Test fun newDataDoesNotMoveThePaperYouAreReading() {
         val state = mutableStateOf(Sample.state())
         rule.setContent { Root(state.value, object : Actions {}, { _, _ -> }, clock = ::clockAt) }
@@ -156,7 +187,7 @@ class GestureTest {
         val asked = mutableListOf<LocalDate>()
         rule.setContent { Root(Sample.full(), object : Actions { override fun peek(dates: List<LocalDate>) { asked += dates } }, { _, _ -> }, clock = ::clockAt) }
         rule.waitForIdle(); rule.onNodeWithText("Calcar otro día").reach().performClick(); rule.waitForIdle()
-        assertEquals(listOf(Sample.today.minusDays(7)), asked); rule.onNodeWithText("calco: ", substring = true, useUnmergedTree = true).assertExists()
+        assertTrue(Sample.today.minusDays(7) in asked); rule.onNodeWithText("calco: ", substring = true, useUnmergedTree = true).assertExists()
         rule.onRoot().captureRoboImage(File(System.getenv("SISMO_SHOTS") ?: "build/shots", "calco.png").path)
         rule.onNodeWithText("Quitar").performClick(); rule.waitForIdle(); rule.onNodeWithText("Calcar otro día").assertExists()
     }
@@ -176,9 +207,9 @@ class GestureTest {
         rule.mainClock.advanceTimeBy(100); shoot("recarga_1"); assertEquals(0, asked)
         rule.onRoot().performTouchInput { up() }
         rule.mainClock.advanceTimeBy(120); shoot("recarga_2"); assertEquals(1, asked)
-        rule.mainClock.advanceTimeBy(900); shoot("recarga_3"); assertTrue(rule.onAllNodesWithText("Hoy")[0].getUnclippedBoundsInRoot().top > home)
+        rule.mainClock.advanceTimeBy(1500); shoot("recarga_3"); assertTrue(rule.onAllNodesWithText("Hoy")[0].getUnclippedBoundsInRoot().top > home)
         state.value = state.value.copy(busy = false)
-        rule.mainClock.advanceTimeBy(330); shoot("recarga_4")
+        rule.mainClock.advanceTimeBy(1900); shoot("recarga_4")
         rule.mainClock.advanceTimeBy(3000); assertEquals(home.value, rule.onAllNodesWithText("Hoy")[0].getUnclippedBoundsInRoot().top.value, 1f)
     }
     @Test fun updatingOnItsOwnMovesNothing() {

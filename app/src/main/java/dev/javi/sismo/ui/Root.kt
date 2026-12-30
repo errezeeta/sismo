@@ -123,7 +123,7 @@ fun Root(state: State, actions: Actions, onAlert: (Alert, Boolean) -> Unit, firs
                                     var pulled by remember { mutableStateOf(false) }
                                     PullToRefreshBox(
                                         pulled, { pulled = true; actions.refresh() }, Modifier.fillMaxSize().background(if (t == Tab.DAY && state.date == state.today) LocalInk.current.light(now.hour * 60 + now.minute) else LocalInk.current.paper), pull,
-                                        indicator = { Refreshing(pulled, state.busy && (pulled || !state.first), state.trouble != null, { pull.distanceFraction }, Modifier.align(Alignment.TopCenter).padding(top = top)) { pulled = false } },
+                                        indicator = { Refreshing(pulled, state.busy && (pulled || !state.first), state.trouble != null, fresh(state), { pull.distanceFraction }, Modifier.align(Alignment.TopCenter).padding(top = top)) { pulled = false } },
                                     ) {
                                         Box(Modifier.graphicsLayer { translationY = SLACK.toPx() * pull.distanceFraction.coerceIn(0f, 1.15f) }) {
                                         when (t) {
@@ -151,6 +151,12 @@ fun Root(state: State, actions: Actions, onAlert: (Alert, Boolean) -> Unit, firs
             }
         }
     }
+}
+
+/** Qué se dice al terminar de actualizar: hasta cuándo hay datos, que es lo que se quería saber. */
+private fun fresh(s: State): String = when {
+    s.trouble != null -> "Sin datos nuevos"
+    else -> s.inside[s.today.toString()]?.pulse?.lastOrNull()?.let { "Hasta las ${clock(it[0] + 5)}" } ?: "Al día"
 }
 
 /** Una sola línea de tinta: donde estás, el trazo sube y hace el pulso de calibración. */
