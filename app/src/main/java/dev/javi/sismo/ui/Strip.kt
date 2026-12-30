@@ -77,6 +77,12 @@ class Trace(
     val scale = Scale(low.toFloat(), high.toFloat(), mostSteps.toFloat())
     /** El pulso justo donde está la aguja, entre una lectura y la siguiente. Null donde no se midió. */
     fun glide(minute: Float): Float? {
+        // La misma curva con la que se dibuja, para que el punto no se separe del trazo.
+        val n = pulse.indices.minByOrNull { abs(pulse[it][0] + 2 - minute) }
+        if (n != null && n in 1 until pulse.lastIndex) {
+            val p = pulse[n - 1]; val c = pulse[n]; val q = pulse[n + 1]; val u = (minute - c[0] - 2) / 5f
+            if (c[0] - p[0] == 5 && q[0] - c[0] == 5 && abs(u) <= .5f) return p[1] * (.5f - u) * (.5f - u) / 2 + c[1] * (.75f - u * u) + q[1] * (.5f + u) * (.5f + u) / 2
+        }
         val i = pulse.indexOfLast { it[0] + 2 <= minute }
         val a = pulse.getOrNull(i); val b = pulse.getOrNull(i + 1)
         return when {
@@ -89,6 +95,9 @@ class Trace(
     fun ghostAt(minute: Int) = ghost.minByOrNull { abs(it[0] + 2 - minute) }?.takeIf { abs(it[0] + 2 - minute) <= 8 }?.get(1)
     fun stepsAt(minute: Int) = steps.lastOrNull { minute >= it[0] && minute < it[0] + 15 }?.get(1) ?: 0
 }
+
+/** Dónde cae la aguja a lo ancho: algo a la derecha, que lo escrito queda siempre a su izquierda. */
+private const val NEEDLE = .64f
 
 /** La escala con la que se dibuja: entre un día y otro pasa poco a poco. */
 @Immutable
@@ -166,7 +175,7 @@ fun Strip(
         val there = spot(today, won.first)
         try {
             delay(1300) // que el papel llegue antes a su sitio
-            val was = at.value; val away = (was - there) * scale > width / 2 - with(density) { 120.dp.toPx() }
+            val was = at.value; val away = (was - there) * scale > width * NEEDLE - with(density) { 120.dp.toPx() }
             if (away) at.animateTo(there, tween(700, easing = CubicBezierEasing(.3f, 0f, .15f, 1f)))
             stamp.animateTo(1f, tween(210, easing = CubicBezierEasing(.6f, 0f, 1f, .7f)))
             haptic.performHapticFeedback(HapticFeedbackType.Confirm)
@@ -216,7 +225,7 @@ fun Strip(
                     setProgress { v -> scope.launch { at.animateTo(spot(day, v).coerceIn(lower, upper)) }; true }
                 },
         ) {
-            val shift = at.value * scale - size.width / 2
+            val shift = at.value * scale - size.width * NEEDLE
             val top = 22.dp.toPx(); val bottom = size.height - 22.dp.toPx()
             val size1 = Scale(low, high, tall)
             grid(ink, shift, top = top, bottom = bottom)
@@ -253,7 +262,7 @@ fun Strip(
                 drawText(t, topLeft = Offset(6.dp.toPx(), y - t.size.height / 2f))
             }
             // La aguja: en marcha se afina y se abre alrededor del trazo, para no taparlo.
-            val x = size.width / 2; val y = shown.glide(minute())?.let { yOf(it, size1, top, bottom) }
+            val x = size.width * NEEDLE; val y = shown.glide(minute())?.let { yOf(it, size1, top, bottom) }
             val thick = (1.1f + .4f * calm).dp.toPx(); val gap = 13.dp.toPx() * (1 - calm).coerceIn(0f, 1f)
             if (y == null || gap < 1f) drawLine(ink.pen, Offset(x, top), Offset(x, bottom), thick)
             else { drawLine(ink.pen, Offset(x, top), Offset(x, (y - gap).coerceAtLeast(top)), thick); drawLine(ink.pen, Offset(x, (y + gap).coerceAtMost(bottom)), Offset(x, bottom), thick) }
@@ -261,7 +270,7 @@ fun Strip(
         // Aparte, para que latir no obligue a repintar la tira.
         Canvas(Modifier.matchParentSize().graphicsLayer().clearAndSetSemantics {}) {
             val bpm = shown.glide(minute()) ?: return@Canvas
-            val c = Offset(size.width / 2, yOf(bpm, Scale(low, high, tall), 22.dp.toPx(), size.height - 22.dp.toPx()))
+            val c = Offset(size.width * NEEDLE, yOf(bpm, Scale(low, high, tall), 22.dp.toPx(), size.height - 22.dp.toPx()))
             val swell = thump(beat.value)
             // Cada latido manda una onda, como un temblor visto desde arriba.
             if (beat.value > .06f) (beat.value - .06f).let { p -> drawCircle(ink.pen, (8 + 30 * (1 - (1 - p) * (1 - p))).dp.toPx(), c, alpha = .5f * (1 - p) * (1 - p), style = trace((2.4f * (1 - p)).coerceAtLeast(.4f).dp.toPx())) }
@@ -317,7 +326,7 @@ private fun Readout(trace: Trace, minute: Int) {
     val ink = LocalInk.current
     val pulse = trace.pulseAt(minute)
     Row(Modifier.fillMaxWidth().padding(horizontal = EDGE).clearAndSetSemantics {}, verticalAlignment = Alignment.Bottom) {
-        Say(pulse?.get(1)?.toString() ?: "––", Type.hero)
+        Say(pulse?.get(1)?.toString() ?: "–", Type.hero, if (pulse == null) ink.coarse else ink.ink)
         Say("lpm", Type.print, ink.soft, Modifier.padding(start = 6.dp, bottom = 11.dp))
         Spacer(Modifier.weight(1f))
         Column(Modifier.padding(bottom = 8.dp), horizontalAlignment = Alignment.End) {
@@ -385,12 +394,13 @@ internal fun DrawScope.paint(t: Trace, ink: Ink, scale: Float, shift: Float, top
             drawRect(ink.of(stage).copy(alpha = .85f), Offset(x(s.from), floor - h), Size((s.to - s.from) * scale, h))
         }
     }
-    t.steps.forEach { (m, n) ->
+    clipRect(bottom = bottom) { t.steps.forEach { (m, n) ->
         if (m >= since && seen(m, m + 15)) {
             val h = (room * n / on.steps).coerceAtLeast(2f)
-            drawRect(ink.move, Offset(x(m) + 1.5.dp.toPx(), floor - h), Size((15 * scale - 3.dp.toPx()).coerceAtLeast(12 * scale), h))
+            val r = NIB.toPx() // por abajo se mete en el borde: solo se redondea la punta
+            block(ink.move, Offset(x(m) + 1.5.dp.toPx(), floor - h), Size((15 * scale - 3.dp.toPx()).coerceAtLeast(12 * scale), h + r))
         }
-    }
+    } }
     t.workouts.forEach { w ->
         if (seen(w.start, w.end)) {
             val y = top + 24.dp.toPx(); val leg = 7.dp.toPx()
@@ -399,18 +409,18 @@ internal fun DrawScope.paint(t: Trace, ink: Ink, scale: Float, shift: Float, top
     }
     runs(t.ghost.filter { it[0] >= since }).forEach { run ->
         val part = run.filter { seen(it[0] - 30, it[0] + 30) }
-        if (part.size > 1) drawPath(Path().apply { part.forEachIndexed { i, p -> yOf(p[1].toFloat(), on, top, bottom).let { if (i == 0) moveTo(x(p[0] + 2), it) else lineTo(x(p[0] + 2), it) } } }, ink.sleep, style = trace(1.6.dp.toPx()))
+        if (part.size > 1) drawPath(Path().apply { flow(part.map { Offset(x(it[0] + 2), yOf(it[1].toFloat(), on, top, bottom)) }) }, ink.sleep, style = trace(1.6.dp.toPx()))
     }
     runs(t.pulse.filter { it[0] >= since }).forEach { run ->
         val part = run.filter { seen(it[0] - 30, it[0] + 30) }
         if (part.isEmpty()) return@forEach
         val range = Path().apply {
-            part.forEachIndexed { i, p -> yOf(p[3].toFloat(), on, top, bottom).let { if (i == 0) moveTo(x(p[0] + 2), it) else lineTo(x(p[0] + 2), it) } }
-            part.asReversed().forEach { lineTo(x(it[0] + 2), yOf(it[2].toFloat(), on, top, bottom)) }
+            flow(part.map { Offset(x(it[0] + 2), yOf(it[3].toFloat(), on, top, bottom)) })
+            flow(part.asReversed().map { Offset(x(it[0] + 2), yOf(it[2].toFloat(), on, top, bottom)) }, true)
             close()
         }
         drawPath(range, ink.ink.copy(alpha = .13f))
-        val path = Path().apply { part.forEachIndexed { i, p -> yOf(p[1].toFloat(), on, top, bottom).let { if (i == 0) moveTo(x(p[0] + 2), it) else lineTo(x(p[0] + 2), it) } } }
+        val path = Path().apply { flow(part.map { Offset(x(it[0] + 2), yOf(it[1].toFloat(), on, top, bottom)) }) }
         drawPath(path, heat(ink) { yOf(it, on, top, bottom) }, style = trace(line.dp.toPx()))
     }
 }
@@ -441,6 +451,6 @@ internal fun DrawScope.wholeDay(trace: Trace, ink: Ink) {
     trace.night?.let { drawRect(ink.sleep.copy(alpha = .28f), Offset(x(it.start), h * .72f), Size(x(it.end) - x(it.start), h * .28f)) }
     trace.steps.filter { it[0] >= trace.from }.forEach { (m, n) -> (h * .5f * n / trace.mostSteps).let { drawRect(ink.move.copy(alpha = .75f), Offset(x(m), h - it), Size(15 / span * size.width, it)) } }
     runs(trace.pulse.filter { it[0] >= trace.from }).forEach { run ->
-        drawPath(Path().apply { run.forEachIndexed { i, p -> wholeY(trace, p[1]).let { if (i == 0) moveTo(x(p[0]), it) else lineTo(x(p[0]), it) } } }, heat(ink) { h * .8f * (1 - (it - trace.low) / (trace.high - trace.low)) }, alpha = .75f, style = trace(1.2.dp.toPx()))
+        drawPath(Path().apply { flow(run.map { Offset(x(it[0]), wholeY(trace, it[1])) }) }, heat(ink) { h * .8f * (1 - (it - trace.low) / (trace.high - trace.low)) }, alpha = .75f, style = trace(1.2.dp.toPx()))
     }
 }

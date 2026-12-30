@@ -128,11 +128,11 @@ fun DrawScope.effort(m: TextMeasurer, ink: Ink, w: Workout, pulse: List<List<Int
         val lo = some.minOf { it[2] } - 8; val hi = some.maxOf { it[3] } + 8
         fun y(v: Int) = bottom - (v - lo).toFloat() / (hi - lo) * bottom
         clipRect(right = size.width * drawn) {
-            drawPath(Path().apply { some.forEachIndexed { i, p -> if (i == 0) moveTo(x(p[0] + 2), y(p[3])) else lineTo(x(p[0] + 2), y(p[3])) }; some.asReversed().forEach { lineTo(x(it[0] + 2), y(it[2])) }; close() }, ink.ink.copy(alpha = .13f))
-            drawPath(Path().apply { some.forEachIndexed { i, p -> if (i == 0) moveTo(x(p[0] + 2), y(p[1])) else lineTo(x(p[0] + 2), y(p[1])) } }, heat(ink) { bottom - (it - lo) / (hi - lo) * bottom }, style = trace(2.4.dp.toPx()))
+            drawPath(Path().apply { flow(some.map { Offset(x(it[0] + 2), y(it[3])) }); flow(some.asReversed().map { Offset(x(it[0] + 2), y(it[2])) }, true); close() }, ink.ink.copy(alpha = .13f))
+            drawPath(Path().apply { flow(some.map { Offset(x(it[0] + 2), y(it[1])) }) }, heat(ink) { bottom - (it - lo) / (hi - lo) * bottom }, style = trace(2.4.dp.toPx()))
         }
         val top = some.maxBy { it[3] }
-        if (drawn == 1f) { val c = Offset(x(top[0] + 2), y(top[3])); drawCircle(ink.pen, 4.dp.toPx(), c); put(m, "${top[3]} lpm", c + Offset(8.dp.toPx(), -8.dp.toPx()), Type.printBold.copy(color = ink.pen)) }
+        if (drawn == 1f) { val c = Offset(x(top[0] + 2), y(top[3])); drawLine(ink.pen, c, Offset(c.x, y(top[1])), 1.4.dp.toPx()); drawCircle(ink.paper, 5.5.dp.toPx(), c); drawCircle(ink.pen, 3.8.dp.toPx(), c); put(m, "máx. ${top[3]} lpm", c + Offset(9.dp.toPx(), -8.dp.toPx()), Type.printBold.copy(color = ink.pen)) }
     }
     for (at in listOf(w.start, w.end)) put(m, clock(at), Offset(x(at) + 2, bottom + 3.dp.toPx()), Type.print.copy(color = ink.soft))
 }

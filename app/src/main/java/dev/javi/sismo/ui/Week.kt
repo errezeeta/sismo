@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Path
@@ -57,8 +58,8 @@ fun WeekStrip(state: State, onDay: (LocalDate) -> Unit) {
                     val up = steps?.let { (it / state.goal / 1.25).coerceIn(.04, 1.0).toFloat() * (mid - 2.dp.toPx()) * t } ?: 0f
                     val down = slept?.let { (it / 540).coerceIn(.06, 1.0).toFloat() * (size.height - mid - 2.dp.toPx()) * t } ?: 0f
                     // Con el objetivo cumplido, la barra va entera; si no, más floja.
-                    if (up > 0) drawRect(ink.move, Offset(x, mid - gap - up), Size(w, up), alpha = if (steps!! >= state.goal) 1f else .45f)
-                    if (down > 0) drawRect(ink.sleep, Offset(x, mid + gap), Size(w, down), alpha = .7f)
+                    if (up > 0) block(ink.move, Offset(x, mid - gap - up), Size(w, up), alpha = if (steps!! >= state.goal) 1f else .45f)
+                    if (down > 0) block(ink.sleep, Offset(x, mid + gap), Size(w, down), alpha = .7f)
                 }
                 Say("${d.dayOfMonth}", if (on) Type.printBold else Type.print, if (on) ink.pen else ink.ink)
                 Canvas(Modifier.padding(top = 2.dp).size(22.dp, 3.dp)) { if (box > 0f) drawLine(ink.pen, Offset(size.width / 2 * (1 - box), size.height / 2), Offset(size.width / 2 * (1 + box), size.height / 2), size.height) }
@@ -86,7 +87,7 @@ fun StepRuler(state: State, steps: Double, today: Boolean, onClick: () -> Unit) 
             val end = maxOf(goal * 1.25, steps * 1.06); val floor = 28.dp.toPx(); val tall = 14.dp.toPx()
             fun x(v: Double) = (v / end).coerceIn(0.0, 1.0).toFloat() * size.width
             if (usual != null) drawRect(ink.move.copy(alpha = if (ink.night) .24f else .14f), Offset(x(usual.low), floor - tall - 5.dp.toPx()), Size(x(usual.high) - x(usual.low), tall + 5.dp.toPx()))
-            drawRect(ink.move, Offset(0f, floor - tall), Size(x(steps) * drawn, tall))
+            block(ink.move, Offset(0f, floor - tall), Size(x(steps) * drawn, tall))
             drawLine(ink.ink, Offset(0f, floor), Offset(size.width, floor), 1.5.dp.toPx())
             val unit = if (end > 24_000) 5000 else 1000; val every = if (end > 24_000) 2 else if (end > 12_000) 4 else 2
             for (i in 0..(end / unit).toInt()) {
@@ -133,9 +134,9 @@ fun DayMap(state: State, metric: Metric, onDay: (LocalDate) -> Unit) {
             for (c in 0 until WEEKS) {
                 val d = map.from.plusDays(c * 7L + r); if (d > state.today) continue
                 val o = Offset(left + c * cell + gap, y + gap); val s = Size(cell - 2 * gap, row - 2 * gap); val v = map.cells[c * 7 + r]
-                if (v == null) drawRect(ink.coarse, o, s, style = trace(1.dp.toPx()), alpha = .8f)
-                else drawRect(color, o, s, alpha = (.12f + .88f * ((v - lo) / span).coerceIn(0.0, 1.0).toFloat()) * turn(drawn, c, WEEKS))
-                if (d == picked || picked == null && d == state.today) drawRect(ink.pen, o, s, style = trace(2.dp.toPx()))
+                if (v == null) drawRoundRect(ink.coarse, o, s, CornerRadius(NIB.toPx()), trace(1.dp.toPx()), .8f)
+                else block(color, o, s, alpha = (.12f + .88f * ((v - lo) / span).coerceIn(0.0, 1.0).toFloat()) * turn(drawn, c, WEEKS))
+                if (d == picked || picked == null && d == state.today) drawRoundRect(ink.pen, o, s, CornerRadius(NIB.toPx()), trace(2.dp.toPx()))
             }
             map.means[r]?.let { m -> measure.measure(metric.text(m), (if (m == top) Type.printBold else Type.print).copy(color = if (m == top) ink.ink else ink.soft), maxLines = 1).let { drawText(it, topLeft = Offset(size.width - it.size.width, y + (row - it.size.height) / 2)) } }
         }

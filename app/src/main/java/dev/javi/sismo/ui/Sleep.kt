@@ -11,9 +11,11 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -74,7 +76,7 @@ internal fun Relief(night: Night, inside: Inside?, lit: Stage?) {
             .semantics { contentDescription = "Fases del sueño: $said"; at?.let { stateDescription = reading(night, pulse, it) } },
     ) { hypnogram(measure, ink, night, pulse, drawn, last, glow, at, touch, pulse.size > 3 || inside == null) }
     val lowest = pulse.minByOrNull { it[1] }
-    if (lowest != null) Say("La línea es tu pulso. El más bajo, ${lowest[1]} lpm a las ${clock(lowest[0])}.", Type.body, ink.soft, Modifier.padding(horizontal = EDGE).padding(top = 6.dp, bottom = 10.dp))
+    if (lowest != null) Say("Debajo, tu pulso. El mínimo fue a las ${clock(lowest[0])}.", Type.body, ink.soft, Modifier.padding(horizontal = EDGE).padding(top = 6.dp, bottom = 10.dp))
 }
 private fun pulseAt(pulse: List<List<Int>>, minute: Int) = pulse.minByOrNull { abs(it[0] + 2 - minute) }?.takeIf { abs(it[0] + 2 - minute) <= 8 }
 private fun reading(night: Night, pulse: List<List<Int>>, m: Int) = listOfNotNull(clock(m), night.segments.firstOrNull { m in it.from until it.to }?.let { "${stageOf(it.stage).label}, ${duration(it.to - it.from)}" }, pulseAt(pulse, m)?.let { "${it[1]} lpm" }).joinToString(" · ")
@@ -126,8 +128,7 @@ internal fun DrawScope.hypnogram(measure: TextMeasurer, ink: Ink, night: Night, 
             val runs = mutableListOf<MutableList<Offset>>()
             pulse.forEachIndexed { i, p -> if (i == 0 || p[0] - pulse[i - 1][0] > 15) runs += mutableListOf(Offset(x(p[0]), py(p[1]))) else runs.last() += Offset(x(p[0]), py(p[1])) }
             runs.forEach { run ->
-                // De punto medio a punto medio: la línea respira en vez de ir a saltos.
-                val line = Path().apply { moveTo(run[0].x, run[0].y); run.zipWithNext { p, n -> quadraticTo(p.x, p.y, (p.x + n.x) / 2, (p.y + n.y) / 2) }; lineTo(run.last().x, run.last().y) }
+                val line = Path().apply { flow(run) }
                 drawPath(Path().apply { addPath(line); lineTo(run.last().x, bottom); lineTo(run[0].x, bottom); close() }, Brush.verticalGradient(listOf(ink.pen.copy(alpha = .26f), ink.pen.copy(alpha = 0f)), up, bottom))
                 drawPath(line, ink.pen, style = trace(2.dp.toPx()))
             }
@@ -144,7 +145,7 @@ internal fun DrawScope.hypnogram(measure: TextMeasurer, ink: Ink, night: Night, 
         drawLine(ink.pen, Offset(c, 20.dp.toPx()), Offset(c, bottom), 1.5.dp.toPx())
         val t = measure.measure(reading(night, pulse, at), Type.printBold.copy(color = ink.onPen)); val pad = 7.dp.toPx()
         val o = Offset((c - t.size.width / 2f - pad).coerceIn(4f, (size.width - t.size.width - 2 * pad - 4f).coerceAtLeast(4f)), 0f)
-        drawRect(ink.pen, o, Size(t.size.width + 2 * pad, t.size.height + 4.dp.toPx())); drawText(t, topLeft = o + Offset(pad, 2.dp.toPx()))
+        block(ink.pen, o, Size(t.size.width + 2 * pad, t.size.height + 4.dp.toPx())); drawText(t, topLeft = o + Offset(pad, 2.dp.toPx()))
     }
     hours.forEach { h ->
         val t = measure.measure(clock(h * 60), Type.print.copy(color = ink.soft)); val tx = x(h * 60) - t.size.width / 2f
@@ -162,7 +163,7 @@ internal fun StageRow(stage: Stage, minutes: Int, total: Int, lit: Stage?, onLig
     val bar by animateFloatAsState(if (lit == null || on) 1f else .3f, label = "fase")
     Row(Modifier.fillMaxWidth().clickable(onClickLabel = if (on) "Ver todas las fases" else "Ver solo esta fase", onClick = onLight).heightIn(min = 40.dp).padding(horizontal = EDGE).semantics(mergeDescendants = true) { selected = on }, verticalAlignment = Alignment.CenterVertically) {
         Say(stage.label, if (on) Type.strong else Type.body, text, Modifier.width(96.dp))
-        Box(Modifier.weight(1f).height(12.dp)) { Box(Modifier.fillMaxHeight().fillMaxWidth((drawn * minutes / total).coerceIn(.01f, 1f)).background(ink.of(stage).copy(alpha = bar))) }
+        Box(Modifier.weight(1f).height(12.dp)) { Box(Modifier.fillMaxHeight().fillMaxWidth((drawn * minutes / total).coerceIn(.01f, 1f)).clip(RoundedCornerShape(NIB)).background(ink.of(stage).copy(alpha = bar))) }
         Say(duration(minutes), Type.strong, text, Modifier.width(96.dp), align = TextAlign.End)
         Say("${(minutes * 100f / total).roundToInt()} %", Type.print, ink.soft, Modifier.width(44.dp), align = TextAlign.End)
     }

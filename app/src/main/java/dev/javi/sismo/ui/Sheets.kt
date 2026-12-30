@@ -6,16 +6,13 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Share
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -36,7 +33,7 @@ import java.time.format.DateTimeFormatter
 fun SheetBar(title: String, sub: String?, onBack: () -> Unit, extra: @Composable RowScope.() -> Unit = {}) {
     val ink = LocalInk.current
     Row(Modifier.fillMaxWidth().padding(top = 6.dp, start = 6.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver", tint = ink.ink) }
+        IconButton(onBack) { Icon(Glyphs.Back, "Volver", tint = ink.ink) }
         Column(Modifier.weight(1f)) {
             Say(title, Type.title, modifier = Modifier.semantics { heading() }, lines = 1)
             if (sub != null) Say(sub, Type.print, ink.soft)
@@ -51,7 +48,7 @@ fun Door(title: String, about: String, onClick: () -> Unit) {
     val ink = LocalInk.current
     Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).padding(horizontal = EDGE, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) { Say(title, Type.value); Say(about, color = ink.soft) }
-        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = ink.pen)
+        Icon(Glyphs.Right, null, tint = ink.pen)
     }
 }
 
@@ -93,10 +90,10 @@ fun GhostBar(ghost: LocalDate, date: LocalDate, onGhost: (LocalDate?) -> Unit) {
     Row(Modifier.fillMaxWidth().padding(horizontal = EDGE - 10.dp), verticalAlignment = Alignment.CenterVertically) {
         run {
             Box(Modifier.padding(start = 10.dp, end = 4.dp).size(16.dp, 3.dp).background(ink.sleep))
-            IconButton({ onGhost(ghost.minusDays(1)) }) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Calcar el día anterior", tint = ink.ink) }
+            IconButton({ onGhost(ghost.minusDays(1)) }) { Icon(Glyphs.Left, "Calcar el día anterior", tint = ink.ink) }
             Say(ghostName(ghost), Type.strong, ink.sleep)
             val next = ghost.plusDays(1).let { if (it == date) it.plusDays(1) else it }
-            IconButton({ onGhost(next) }, enabled = next < date) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Calcar el día siguiente", tint = if (next < date) ink.ink else ink.coarse) }
+            IconButton({ onGhost(next) }, enabled = next < date) { Icon(Glyphs.Right, "Calcar el día siguiente", tint = if (next < date) ink.ink else ink.coarse) }
             Word("Quitar") { onGhost(null) }
         }
     }
@@ -110,7 +107,7 @@ fun WorkoutScreen(state: State, w: Workout, actions: Actions, top: Dp, onBack: (
     val ink = LocalInk.current
     LaunchedEffect(w.date) { actions.peek(listOf(LocalDate.parse(w.date))) }
     val inside = state.inside[w.date]
-    SheetBar(w.title(), "${longDate(LocalDate.parse(w.date))} · ${clock(w.start)}–${clock(w.end)}", onBack) { IconButton({ actions.share(Card.Effort(w)) }) { Icon(Icons.Filled.Share, "Compartir", tint = ink.ink) } }
+    SheetBar(w.title(), "${longDate(LocalDate.parse(w.date))} · ${clock(w.start)}–${clock(w.end)}", onBack) { IconButton({ actions.share(Card.Effort(w)) }) { Icon(Glyphs.Share, "Compartir", tint = ink.ink) } }
     Say(duration(w.minutes), Type.hero, modifier = Modifier.padding(horizontal = EDGE).padding(top = 14.dp))
     Say(
         listOfNotNull(w.meters.takeIf { it > 0 }?.let { number(it / 1000.0, 1) + " km" }, w.pace(), w.pulse.takeIf { it > 0 }?.let { "$it lpm de media" }, w.kcal.takeIf { it > 0 }?.let { "$it kcal" }).joinToString(" · "),
@@ -127,7 +124,7 @@ fun WorkoutScreen(state: State, w: Workout, actions: Actions, top: Dp, onBack: (
         w.zones.take(4).forEachIndexed { i, minutes ->
             Row(Modifier.fillMaxWidth().padding(horizontal = EDGE, vertical = 7.dp).semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {
                 Say(names[i], modifier = Modifier.width(96.dp))
-                Box(Modifier.weight(1f).height(12.dp)) { Box(Modifier.fillMaxHeight().fillMaxWidth((drawn * minutes / most).coerceIn(.01f, 1f)).background(if (i == 3) ink.pen else ink.move.copy(alpha = .4f + .3f * i))) }
+                Box(Modifier.weight(1f).height(12.dp)) { Box(Modifier.fillMaxHeight().fillMaxWidth((drawn * minutes / most).coerceIn(.01f, 1f)).clip(RoundedCornerShape(NIB)).background(if (i == 3) ink.pen else ink.move.copy(alpha = .4f + .3f * i))) }
                 Say(duration(minutes), Type.strong, modifier = Modifier.width(72.dp), align = androidx.compose.ui.text.style.TextAlign.End)
             }
         }
@@ -161,8 +158,8 @@ fun WeekScreen(state: State, actions: Actions, now: LocalTime, top: Dp, onBack: 
     LaunchedEffect(from) { actions.peek(w.days.asReversed()) }
     val last = from.plusDays(7) > state.today
     SheetBar("Tu semana", "${shortDate(from)} – ${shortDate(from.plusDays(6))}", onBack) {
-        IconButton({ from = from.minusDays(7) }) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Semana anterior", tint = ink.ink) }
-        IconButton({ from = from.plusDays(7) }, enabled = !last) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Semana siguiente", tint = if (last) ink.coarse else ink.ink) }
+        IconButton({ from = from.minusDays(7) }) { Icon(Glyphs.Left, "Semana anterior", tint = ink.ink) }
+        IconButton({ from = from.plusDays(7) }, enabled = !last) { Icon(Glyphs.Right, "Semana siguiente", tint = if (last) ink.coarse else ink.ink) }
     }
     w.focus?.let { (what, why) ->
         Column(Modifier.padding(horizontal = EDGE).padding(top = 18.dp, bottom = 4.dp)) {

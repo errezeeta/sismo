@@ -16,8 +16,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
@@ -94,7 +92,10 @@ fun Root(state: State, actions: Actions, onAlert: (Alert, Boolean) -> Unit, firs
                     BackHandler(onBack = close)
                     fun day(d: LocalDate) { actions.show(d); sheet = null; go(Tab.DAY) }
                     AnimatedContent(sheet, transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(90)) }, label = "hoja") { open ->
-                        when (open) {
+                        // La hoja sube desde abajo, como si la sacaras del montón.
+                        val up = remember { Animatable(1f) }
+                        LaunchedEffect(Unit) { up.animateTo(0f, tween(320, easing = CubicBezierEasing(.2f, .8f, .2f, 1f))) }
+                        Box(Modifier.graphicsLayer { translationY = 56.dp.toPx() * up.value; alpha = 1 - up.value }) { when (open) {
                             null -> Unit
                             SETTINGS -> SettingsScreen(state, actions, onAlert, now, bar, close)
                             WEEK -> WeekScreen(state, actions, now.toLocalTime(), bar, close, ::day)
@@ -103,7 +104,7 @@ fun Root(state: State, actions: Actions, onAlert: (Alert, Boolean) -> Unit, firs
                                 val w = state.book.workouts.firstOrNull { sheetOf(it) == open }
                                 if (w == null) LaunchedEffect(open) { sheet = null } else key(open) { WorkoutScreen(state, w, actions, bar, close) { sheet = sheetOf(it) } }
                             }
-                        }
+                        } }
                     }
                 }
                 else -> {
@@ -147,7 +148,7 @@ fun Root(state: State, actions: Actions, onAlert: (Alert, Boolean) -> Unit, firs
             }
             // Con pestañas, justo encima de ellas; sin ellas, arriba, para no tapar los botones.
             SnackbarHost(snack, if (sheets) Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 76.dp) else Modifier.align(Alignment.TopCenter).statusBarsPadding()) {
-                Box(Modifier.padding(16.dp).fillMaxWidth().background(ink.ink).padding(16.dp)) { Say(it.visuals.message, Type.body, ink.paper) }
+                Box(Modifier.padding(16.dp).fillMaxWidth().background(ink.ink, androidx.compose.foundation.shape.RoundedCornerShape(NIB * 2)).padding(16.dp)) { Say(it.visuals.message, Type.body, ink.paper) }
             }
         }
     }
@@ -257,7 +258,7 @@ private fun Welcome(actions: Actions) {
 private fun SettingsScreen(state: State, actions: Actions, onAlert: (Alert, Boolean) -> Unit, now: LocalDateTime, top: Dp, onBack: () -> Unit) = Page("Ajustes", top = top) {
     val ink = LocalInk.current
     Row(Modifier.padding(top = 6.dp, start = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver", tint = ink.ink) }
+        IconButton(onBack) { Icon(Glyphs.Back, "Volver", tint = ink.ink) }
         Say("Ajustes", Type.title, modifier = Modifier.semantics { heading() })
     }
     Heading("Conexión")
@@ -285,9 +286,9 @@ private fun SettingsScreen(state: State, actions: Actions, onAlert: (Alert, Bool
     }
     Heading("Pasos al día")
     Row(Modifier.padding(horizontal = EDGE), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
-        Action("−", { actions.goal((state.goal - 500).coerceAtLeast(1000)) }, Modifier.width(56.dp).semantics { contentDescription = "Bajar 500 pasos" }, false)
+        Action("−", { actions.goal((state.goal - 500).coerceAtLeast(1000)) }, Modifier.width(56.dp).semantics { contentDescription = "Bajar 500 pasos" }, false, Glyphs.Less)
         Say(number(state.goal.toDouble()), Type.title, modifier = Modifier.widthIn(min = 96.dp), align = androidx.compose.ui.text.style.TextAlign.Center)
-        Action("+", { actions.goal((state.goal + 500).coerceAtMost(40000)) }, Modifier.width(56.dp).semantics { contentDescription = "Subir 500 pasos" }, false)
+        Action("+", { actions.goal((state.goal + 500).coerceAtMost(40000)) }, Modifier.width(56.dp).semantics { contentDescription = "Subir 500 pasos" }, false, Glyphs.More)
     }
     Heading("Papel")
     Choices(listOf(Look.AUTO to "Según el móvil", Look.PAPER to "Claro", Look.NIGHT to "Oscuro"), state.look, actions::look, Modifier.padding(horizontal = 10.dp))
@@ -297,7 +298,7 @@ private fun SettingsScreen(state: State, actions: Actions, onAlert: (Alert, Bool
         if (i > 0) Rule()
         Row(Modifier.fillMaxWidth().clickable(role = Role.Switch) { onAlert(a, !on) }.padding(horizontal = EDGE, vertical = 10.dp).semantics(mergeDescendants = true) { toggleableState = if (on) androidx.compose.ui.state.ToggleableState.On else androidx.compose.ui.state.ToggleableState.Off }, verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).padding(end = 16.dp)) { Say(a.label, Type.strong); Say(a.about, color = ink.soft) }
-            Switch(on, null, colors = SwitchDefaults.colors(checkedTrackColor = ink.pen, checkedThumbColor = ink.onPen, uncheckedTrackColor = ink.fine, uncheckedThumbColor = ink.soft, uncheckedBorderColor = ink.soft))
+            Toggle(on)
         }
     }
     Heading("Sismo ${BuildConfig.VERSION_NAME}")

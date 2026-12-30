@@ -17,11 +17,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.runtime.*
@@ -86,11 +81,11 @@ fun DayBar(state: State, actions: Actions, card: Card?, onSettings: (() -> Unit)
         Column(Modifier.weight(1f)) {
             Turning(state.date, state.today)
         }
-        IconButton({ step(-1) }) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Día anterior", tint = ink.ink) }
+        IconButton({ step(-1) }) { Icon(Glyphs.Left, "Día anterior", tint = ink.ink) }
         val last = state.date >= state.today
-        IconButton({ step(1) }, enabled = !last) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Día siguiente", tint = if (last) ink.coarse else ink.ink) }
-        if (card != null) IconButton({ actions.share(card) }) { Icon(Icons.Filled.Share, "Compartir", tint = ink.ink) }
-        if (onSettings != null) IconButton(onSettings) { Icon(Icons.Filled.Settings, "Ajustes", tint = ink.ink) }
+        IconButton({ step(1) }, enabled = !last) { Icon(Glyphs.Right, "Día siguiente", tint = if (last) ink.coarse else ink.ink) }
+        if (card != null) IconButton({ actions.share(card) }) { Icon(Glyphs.Share, "Compartir", tint = ink.ink) }
+        if (onSettings != null) IconButton(onSettings) { Icon(Glyphs.Settings, "Ajustes", tint = ink.ink) }
     }
 }
 
@@ -135,7 +130,7 @@ fun DayScreen(state: State, actions: Actions, now: LocalTime, scroll: ScrollStat
     AnimatedContent(
         if (state.first) "Trayendo tus datos de Google…" else headline(state.book, state.date, state.today), Modifier.padding(horizontal = EDGE, vertical = 14.dp),
         transitionSpec = { fadeIn(tween(260, 60)) togetherWith fadeOut(tween(120)) }, label = "titular",
-    ) { Say(it, Type.lead, modifier = Modifier.fillMaxWidth().heightIn(min = with(LocalDensity.current) { 78.sp.toDp() })) }
+    ) { Told(it, Modifier.fillMaxWidth().heightIn(min = with(LocalDensity.current) { 78.sp.toDp() })) }
     val workouts = remember(state.book, key) { state.book.workouts.filter { it.date == key } }
     val minute = now.hour * 60 + now.minute
     val notes = remember(state.notes, state.date) { marks(state.notes, state.date) }
@@ -268,10 +263,10 @@ fun NightScreen(state: State, actions: Actions, scroll: ScrollState, top: Dp, on
     } else {
         val slept by animateIntAsState(night.asleep, tween(500), label = "dormido")
         Say(duration(slept), Type.hero, modifier = Modifier.padding(horizontal = EDGE).padding(top = 14.dp))
-        Say(
+        Told(
             "De ${clock(night.start)} a ${clock(night.end)}" + (if (night.latency > 0) ". Tardaste ${duration(night.latency)} en dormirte" else "") +
                 (if (night.awake > 0) " y pasaste ${duration(night.awake)} despierto." else "."),
-            Type.lead, modifier = Modifier.padding(horizontal = EDGE).padding(top = 6.dp, bottom = 16.dp),
+            Modifier.padding(horizontal = EDGE).padding(top = 6.dp, bottom = 16.dp),
         )
         var lit by remember(key) { mutableStateOf<Stage?>(null) }
         Relief(night, state.inside[key], lit)
@@ -407,7 +402,7 @@ private fun ColumnScope.Detail(state: State, metric: Metric, days: Int, onDays: 
     }
     Column(Modifier.padding(horizontal = EDGE).padding(top = 8.dp), Arrangement.spacedBy(8.dp)) {
         val end = if (metric.accumulates) state.today.minusDays(1) else state.today
-        remember(state.book, metric, days, end) { change(state.book, metric, end, days) }?.let { Say(it, Type.lead) }
+        remember(state.book, metric, days, end) { change(state.book, metric, end, days) }?.let { Told(it) }
         if (counted.size > 1) {
             val lo = counted.minBy { it.value!! }; val hi = counted.maxBy { it.value!! }
             Say("El más alto, ${metric.withUnit(hi.value!!)} el ${shortDate(hi.date)}. El más bajo, ${metric.withUnit(lo.value!!)} el ${shortDate(lo.date)}.")
@@ -461,7 +456,7 @@ private fun Plot(today: LocalDate, points: List<Point>, metric: Metric, band: Us
         val reach = when { points.size <= 7 -> 0; points.size <= 31 -> 3; else -> 7 }
         val faint = if (reach == 0) 1f else if (ink.night) .42f else .3f
         if (bars) points.forEachIndexed { i, p ->
-            p.value?.let { v -> val bar = ((bottom - y(v)) * turn(drawn, i, points.size)).coerceAtLeast(1.5f); drawRect(if (i == picked) ink.pen else color, Offset(x(i) - step * .36f, bottom - bar), Size(step * .72f, bar), alpha = if (i == picked) 1f else faint) }
+            p.value?.let { v -> val bar = ((bottom - y(v)) * turn(drawn, i, points.size)).coerceAtLeast(1.5f); block(if (i == picked) ink.pen else color, Offset(x(i) - step * .36f, bottom - bar), Size(step * .72f, bar), alpha = if (i == picked) 1f else faint) }
         }
         clipRect(right = size.width * drawn) {
             if (!bars) drawPath(curve(all, false) { i, v -> Offset(x(i), y(v)) }, color, alpha = faint, style = trace((if (reach == 0) 2.4f else 1.3f).dp.toPx()))

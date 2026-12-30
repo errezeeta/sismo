@@ -100,6 +100,14 @@ class GestureTest {
         rule.waitForIdle(); shoot("retraso"); rule.onNodeWithText("hasta las 17:15", substring = true).assertExists()
         rule.onNodeWithText("Sincronizar").reach().performClick(); assertEquals(1, asked)
     }
+    /** El punto va por la misma curva que se dibuja: pasa cerca de cada lectura y sin saltos. */
+    @Test fun theDotRidesTheLine() {
+        val t = Trace(Sample.inside(yesterday), null, emptyList(), null)
+        val way = (100..600).map { t.glide(it.toFloat())!! }
+        way.zipWithNext { a, b -> assertTrue("$a $b", kotlin.math.abs(a - b) < 4f) }
+        t.pulse.filter { it[0] in 100..600 }.forEach { assertEquals(it[1].toFloat(), t.glide(it[0] + 2f)!!, 4f) }
+        assertNull(t.glide(718f)) // sin pulsera no hay punto
+    }
     @Test fun newDataDoesNotMoveThePaperYouAreReading() {
         val state = mutableStateOf(Sample.state())
         rule.setContent { Root(state.value, object : Actions {}, { _, _ -> }, clock = ::clockAt) }
