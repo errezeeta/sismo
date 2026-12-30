@@ -1,22 +1,55 @@
+<div align="center">
+
+<img src="docs/icon.svg" width="128" alt="Icono de Sismo: un latido de tinta sobre papel milimetrado rojo">
+
 # Sismo
 
-El sismógrafo de tu cuerpo: una app de Android que escribe lo que mide una Fitbit Air en una tira de papel que recorres con el dedo.
+**El sismógrafo de tu cuerpo.**<br>
+Tu Fitbit Air mide. Sismo lo escribe en una tira de papel que recorres con el dedo.
 
-![El día, la noche y la evolución, con datos inventados](docs/sismo.png)
+[**Descargar el APK**](../../releases/latest) · Android 10 o posterior
 
-- **Día.** Pulso, pasos, sueño y entrenamientos en una sola línea de tiempo. La aguja está quieta; se mueve el papel.
-- **Noche.** Fases minuto a minuto, el pulso mientras duermes y a qué hora te acuestas.
-- **Evolución.** Once medidas de un vistazo y cada una en 7, 30 o 90 días.
-- **Tu semana.** Un sismograma con un renglón por día y una sola cosa en la que fijarse.
-- **Qué te sienta bien.** Notas a boli sobre la tira (café, alcohol, estrés…) y lo que tienen en común tus mejores noches. Son coincidencias, no causas.
-- **Widget**, ficha de cada entreno, calco de un día sobre otro e imágenes para compartir.
-- **Lo tuyo.** Cada cifra se compara con la franja en la que caen 6 de cada 10 de tus últimos 30 días, no con la media de nadie.
+[![check](../../actions/workflows/check.yml/badge.svg)](../../actions/workflows/check.yml)
 
-Uso personal: el servidor solo acepta una cuenta de Google. No es un producto sanitario.
+</div>
 
-## Cómo llegan los datos
+![El día, la noche, la semana y la evolución, con datos inventados](docs/sismo.png)
 
-`Fitbit Air → Google Health API → servidor (Cloud Run) → app`
+<div align="center"><sub>La persona de las capturas no existe. Duerme fenomenal, eso sí.</sub></div>
+
+## Por qué
+
+Las apps de salud te dan veinte tarjetas, tres anillos y una felicitación por levantarte del sofá. Yo quería ver **el día entero en un solo sitio**: a qué hora me desperté, cuándo corrí para coger el metro y qué le hizo a mi noche aquella cena a las once.
+
+Resulta que ese aparato ya existía. Se llama sismógrafo: un papel que se mueve, una aguja que no, y todos los temblores en orden. Solo había que apuntarlo hacia dentro.
+
+## Qué escribe
+
+| | |
+|---|---|
+| **Día** | Pulso, pasos, sueño y entrenos en una sola tira. La línea se pone roja cuando te sube el pulso, y al llegar a tus pasos cae un sello a la hora exacta. Es la única fiesta que monta la app. |
+| **Noche** | Un relieve: cumbres cuando te despiertas, valles en el sueño profundo. Se lee pasando el dedo. |
+| **Evolución** | Once medidas en 7, 30 o 90 días. La tendencia delante y los días sueltos detrás, para que un martes malo no parezca una tragedia. |
+| **Tu semana** | Un renglón por día, como en un observatorio, y **una sola cosa** en la que fijarte. |
+| **Qué te sienta bien** | Anotas a boli el café, el alcohol o el estrés, y Sismo mira qué tienen en común tus mejores noches. |
+| **Y además** | Widget, ficha de cada entreno, calco de un día sobre otro, imágenes para compartir y avisos que vienen apagados. |
+
+## Principios
+
+- **Lo tuyo, no la media.** Cada cifra se compara con la franja en la que caen 6 de cada 10 de tus últimos 30 días.
+- **Coincidencias, no causas.** Si una diferencia no está clara, Sismo se calla. Hay una prueba que le da datos al azar para comprobar que no se inventa patrones.
+- **Describe, no diagnostica.** No es un producto sanitario. Si algo te preocupa, mejor alguien con bata que alguien con un README.
+- **Un dato que falta es un hueco**, nunca un cero.
+
+> [!NOTE]
+> Es un proyecto personal: el servidor solo acepta una cuenta de Google, la mía. Puedes curiosear el código, pero para usarla con tu pulsera necesitas tu propio servidor.
+
+## Del pulso a la tinta
+
+```mermaid
+flowchart LR
+  A[Fitbit Air] --> B[App de Fitbit] --> C[Google Health API] --> D[Servidor en Cloud Run] --> E[Sismo]
+```
 
 El permiso de Google se queda en el servidor (Secret Manager). La app recibe una sesión propia, que se renueva con el uso, y guarda lo leído cifrado en el móvil para abrir al instante y funcionar sin conexión.
 
@@ -39,4 +72,13 @@ python -m unittest discover -s server/tests        # servidor
 
 `git tag -a vX.Y.Z` y `git push` del tag publican el APK firmado; la app lo ofrece sola. El servidor se despliega a mano con *Deploy server*. Los permisos de Google Cloud están atados a la rama `main` de este repositorio.
 
-Letras: Bricolage Grotesque y Martian Mono, con licencia OFL (`licenses/`).
+| Carpeta | Qué hay |
+|---|---|
+| `app/` | La app: Kotlin y Jetpack Compose. Las gráficas se dibujan a mano, sin librerías. |
+| `server/` | El servidor: Python y FastAPI. |
+
+## Créditos
+
+Letras: Bricolage Grotesque y Martian Mono, con licencia OFL (`licenses/`). Los temblores son míos.
+
+<sub>Proyecto no oficial, sin relación con Fitbit ni con Google.</sub>
