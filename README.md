@@ -1,84 +1,82 @@
-<div align="center">
-
-<img src="docs/icon.svg" width="128" alt="Icono de Sismo: un latido de tinta sobre papel milimetrado rojo">
+<img src="docs/icon.svg" width="96" align="right" alt="Sismo's icon: a heartbeat in ink on red graph paper">
 
 # Sismo
 
-**El sismógrafo de tu cuerpo.**<br>
-Tu Fitbit Air mide. Sismo lo escribe en una tira de papel que recorres con el dedo.
+A seismograph, pointed inwards. It takes what a Fitbit Air measures and writes it on a strip of paper you pull along with your finger.
 
-[**Descargar el APK**](../../releases/latest) · Android 10 o posterior
+This is one whole day:
 
-[![check](../../actions/workflows/check.yml/badge.svg)](../../actions/workflows/check.yml)
+![A day on one strip: sleep, heart rate and steps, from midnight to midnight](docs/day.png)
 
-</div>
+**03:12** &nbsp; The quietest moment of the day: 44 beats per minute. You were there, but you missed it.
 
-![El día, la noche, la semana y la evolución, con datos inventados](docs/sismo.png)
+**07:38** &nbsp; Awake. The blocks end and the needle jumps.
 
-<div align="center"><sub>La persona de las capturas no existe. Duerme fenomenal, eso sí.</sub></div>
+**08:07** &nbsp; The busiest walk of the day. Every green bar is steps.
 
-## Por qué
+**11:40** &nbsp; A hole in the line. The band was off, so Sismo draws nothing. Missing data is a gap, never a zero.
 
-Las apps de salud te dan veinte tarjetas, tres anillos y una felicitación por levantarte del sofá. Yo quería ver **el día entero en un solo sitio**: a qué hora me desperté, cuándo corrí para coger el metro y qué le hizo a mi noche aquella cena a las once.
+**19:12** &nbsp; Weights. The ink turns red when your heart rate climbs. Hit your step goal and a rubber stamp lands on the exact minute, which is as close to confetti as this app gets.
 
-Resulta que ese aparato ya existía. Se llama sismógrafo: un papel que se mueve, una aguja que no, y todos los temblores en orden. Solo había que apuntarlo hacia dentro.
+**23:00** &nbsp; Turn the paper over.
 
-## Qué escribe
+![A night drawn as terrain: valleys of deep sleep, peaks of being awake, heart rate below](docs/night.png)
 
-| | |
-|---|---|
-| **Día** | Pulso, pasos, sueño y entrenos en una sola tira. La línea se pone roja cuando te sube el pulso, y al llegar a tus pasos cae un sello a la hora exacta. Es la única fiesta que monta la app. |
-| **Noche** | Un relieve: cumbres cuando te despiertas, valles en el sueño profundo. Se lee pasando el dedo. |
-| **Evolución** | Once medidas en 7, 30 o 90 días. La tendencia delante y los días sueltos detrás, para que un martes malo no parezca una tragedia. |
-| **Tu semana** | Un renglón por día, como en un observatorio, y **una sola cosa** en la que fijarte. |
-| **Qué te sienta bien** | Anotas a boli el café, el alcohol o el estrés, y Sismo mira qué tienen en común tus mejores noches. |
-| **Y además** | Widget, ficha de cada entreno, calco de un día sobre otro, imágenes para compartir y avisos que vienen apagados. |
+Nights are terrain. Valleys are deep sleep, summits are the times you woke up, and the thin line underneath is your heart.
 
-## Principios
+Do that seven times and you get a week, one line per day, like the drums in an observatory:
 
-- **Lo tuyo, no la media.** Cada cifra se compara con la franja en la que caen 6 de cada 10 de tus últimos 30 días.
-- **Coincidencias, no causas.** Si una diferencia no está clara, Sismo se calla. Hay una prueba que le da datos al azar para comprobar que no se inventa patrones.
-- **Describe, no diagnostica.** No es un producto sanitario. Si algo te preocupa, mejor alguien con bata que alguien con un README.
-- **Un dato que falta es un hueco**, nunca un cero.
+![Seven days, one line each](docs/week.png)
 
-> [!NOTE]
-> Es un proyecto personal: el servidor solo acepta una cuenta de Google, la mía. Puedes curiosear el código, pero para usarla con tu pulsera necesitas tu propio servidor.
+Along with it comes a single suggestion. Not nine. One.
 
-## Del pulso a la tinta
+## House rules
 
-```mermaid
-flowchart LR
-  A[Fitbit Air] --> B[App de Fitbit] --> C[Google Health API] --> D[Servidor en Cloud Run] --> E[Sismo]
+Every number is compared with **your own** last 30 days, not with the average human, whom nobody has met.
+
+You can scribble notes on the strip (coffee, alcohol, stress) and Sismo looks for what your best nights have in common. It calls them coincidences, because that's what they are. When the difference isn't clear it says nothing, and a test feeds it pure noise to make sure it keeps its mouth shut.
+
+It isn't a medical device. If something worries you, see a doctor, not a README.
+
+There's also a widget, workout sheets, trends over 7, 30 and 90 days, tracing one day over another, and pictures to share. Reminders are off until you ask for them.
+
+## Can I use it?
+
+You can [download the APK](../../releases/latest) (Android 10+), but it will politely refuse to let you in: the server accepts exactly one Google account, and it's mine. To use it with your own band you'd need to run your own server. The app itself speaks Spanish.
+
+The person in these pictures is made up.
+
+## Under the paper
+
+```
+Fitbit Air → Fitbit app → Google Health API → server (Cloud Run) → Sismo
 ```
 
-El permiso de Google se queda en el servidor (Secret Manager). La app recibe una sesión propia, que se renueva con el uso, y guarda lo leído cifrado en el móvil para abrir al instante y funcionar sin conexión.
+`app/` is Kotlin and Jetpack Compose, with every chart drawn by hand on a canvas. `server/` is Python and FastAPI.
 
-| Código | Qué ha pasado | Qué hace la app |
+The Google grant never leaves the server (Secret Manager). The app gets its own session, renewed as you use it, and keeps what it has read encrypted on the phone, so it opens instantly and works offline.
+
+When something breaks, it says what:
+
+| Code | What happened | What the app does |
 |---|---|---|
-| 401 | la sesión ha terminado | pide conectar |
-| 409 `google_expired` | Google ha caducado el permiso | pide conectar; los datos guardados siguen ahí |
-| 409 `google_permission` | falta una casilla al dar permiso | pide conectar |
-| 502 `google_unavailable` | Google no responde | ofrece reintentar |
+| 401 | the session has ended | asks you to connect |
+| 409 `google_expired` | Google expired the grant | asks you to connect; saved data stays |
+| 409 `google_permission` | a box was left unticked when granting access | asks you to connect |
+| 502 `google_unavailable` | Google isn't answering | offers to retry |
 
-Si el proyecto de Google Cloud está «en pruebas», Google caduca el permiso cada 7 días. Se evita publicando la app en la pantalla de consentimiento de OAuth.
+If the Google Cloud project is in "testing", Google expires the grant every 7 days. Publishing the app on the OAuth consent screen avoids it.
 
-## Desarrollo
+### Working on it
 
 ```sh
-./gradlew testDebugUnitTest                         # app
-SISMO_SHOTS=/tmp/capturas ./gradlew testDebugUnitTest   # y guarda las pantallas
-python -m unittest discover -s server/tests        # servidor
+./gradlew testDebugUnitTest                           # app
+SISMO_SHOTS=/tmp/shots ./gradlew testDebugUnitTest    # same, and saves every screen
+python -m unittest discover -s server/tests           # server
 ```
 
-`git tag -a vX.Y.Z` y `git push` del tag publican el APK firmado; la app lo ofrece sola. El servidor se despliega a mano con *Deploy server*. Los permisos de Google Cloud están atados a la rama `main` de este repositorio.
+Pushing an annotated tag (`git tag -a vX.Y.Z`) publishes the signed APK, and the app offers the update by itself. The server is deployed by hand with the *Deploy server* workflow. Google Cloud permissions are tied to this repository's `main` branch.
 
-| Carpeta | Qué hay |
-|---|---|
-| `app/` | La app: Kotlin y Jetpack Compose. Las gráficas se dibujan a mano, sin librerías. |
-| `server/` | El servidor: Python y FastAPI. |
+---
 
-## Créditos
-
-Letras: Bricolage Grotesque y Martian Mono, con licencia OFL (`licenses/`). Los temblores son míos.
-
-<sub>Proyecto no oficial, sin relación con Fitbit ni con Google.</sub>
+Set in Bricolage Grotesque and Martian Mono, both under the OFL (`licenses/`). Unofficial: not affiliated with Fitbit or Google.
