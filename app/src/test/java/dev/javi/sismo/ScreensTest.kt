@@ -46,7 +46,7 @@ class ShotsTest(private val name: String, private val case: Case) {
                 "semana" to Case(all, sheet = WEEK), "semana_abajo" to Case(all, sheet = WEEK, down = 1), "hallazgos" to Case(all, sheet = FINDINGS),
                 "entreno" to Case(all, sheet = sheetOf(run)), "entreno_abajo" to Case(all, sheet = sheetOf(run), down = 1), "notas" to Case(all),
                 "objetivo" to Case(s.copy(goal = 5000, cheered = Sample.today.toString())), "cargando" to Case(State(connected = true, busy = true, today = Sample.today, look = Look.PAPER)), "cargando_noche" to Case(State(connected = true, busy = true, today = Sample.today, look = Look.PAPER), Tab.NIGHT),
-                "evolucion_90" to Case(s, Tab.TREND, Metric.SLEEP), "todo_oscuro" to Case(s.copy(look = Look.NIGHT), Tab.TREND, down = 1),
+                "evolucion_90" to Case(s, Tab.TREND, Metric.SLEEP), "mapa" to Case(s, Tab.TREND, Metric.STEPS, down = 1), "mapa_oscuro" to Case(s.copy(look = Look.NIGHT), Tab.TREND, Metric.HRV, down = 1), "dia_oscuro_abajo" to Case(s.copy(look = Look.NIGHT), down = 1), "todo_oscuro" to Case(s.copy(look = Look.NIGHT), Tab.TREND, down = 1),
                 "caducado" to Case(s.copy(trouble = Trouble.EXPIRED)), "version" to Case(s.copy(release = Release("1.1.0", "", "", 1, ""))),
             ).map { arrayOf(it.first, it.second) }
         }
@@ -85,6 +85,28 @@ class GestureTest {
         rule.onNodeWithContentDescription("Distancia, 30 días", substring = true).performTouchInput { click(center) }; rule.waitForIdle()
         rule.onNodeWithText("Ver el día").performScrollTo().performClick()
         assertNotNull(shown); assertTrue(shown!! < Sample.today)
+    }
+    /** Lo que queda al final de la hoja puede estar detrás de las pestañas: se sube un poco. */
+    private fun SemanticsNodeInteraction.reach(): SemanticsNodeInteraction { performScrollTo(); rule.onRoot().performTouchInput { swipeUp(startY = height * .62f, endY = height * .42f, durationMillis = 700) }; rule.waitForIdle(); return this }
+    @Test fun theStepsAreOnARuler() {
+        rule.setContent { Root(Sample.state(), object : Actions {}, { _, _ -> }, clock = ::clockAt) }
+        rule.waitForIdle(); rule.onNodeWithText("faltan 1.158", substring = true).reach(); shoot("regla"); rule.onNodeWithText("faltan 1.158", substring = true).performClick(); rule.waitForIdle()
+        rule.onNode(hasText("Pasos") and isSelected()).assertExists()
+    }
+    @Test fun theWeekTakesYouToAnyOfItsDays() {
+        var shown: LocalDate? = null
+        rule.setContent { Root(Sample.state(), object : Actions { override fun show(date: LocalDate) { shown = date } }, { _, _ -> }, clock = ::clockAt) }
+        rule.waitForIdle(); rule.onNodeWithContentDescription(longDate(Sample.today), substring = true).assertIsSelected()
+        rule.onNodeWithContentDescription(longDate(Sample.today.minusDays(6)), substring = true).assertExists(); rule.onNodeWithContentDescription(longDate(Sample.today.minusDays(7)), substring = true).assertDoesNotExist()
+        rule.onNodeWithContentDescription(longDate(Sample.today.minusDays(1)), substring = true).performClick(); assertEquals(Sample.today.minusDays(1), shown)
+    }
+    @Test fun theMapOpensADayAndThePeriodIsKept() {
+        var shown: LocalDate? = null; var kept = 0
+        rule.setContent { Root(Sample.state().copy(days = 7), object : Actions { override fun show(date: LocalDate) { shown = date }; override fun days(days: Int) { kept = days } }, { _, _ -> }, Tab.TREND, Metric.STEPS, clock = ::clockAt) }
+        rule.waitForIdle(); rule.onNodeWithText("7 días").assertIsSelected()
+        rule.onNodeWithText("90 días").performClick(); assertEquals(90, kept)
+        rule.onNodeWithContentDescription("Pasos de $WEEKS semanas", substring = true).performScrollTo().performTouchInput { click(center) }; rule.waitForIdle(); shoot("mapa_casilla")
+        rule.onNodeWithText("Abrir").reach().performClick(); assertTrue(shown!! in Sample.today.minusDays(70)..Sample.today.minusDays(20))
     }
     @Test fun aNoticeNeverCoversTheConnectButton() {
         val state = dev.javi.sismo.State(connected = false, message = "No se ha podido terminar la conexión.")
@@ -126,21 +148,21 @@ class GestureTest {
         val written = mutableListOf<Note>()
         rule.setContent { Root(Sample.state(), object : Actions { override fun note(note: Note) { written += note } }, { _, _ -> }, clock = ::clockAt) }
         rule.waitForIdle()
-        rule.onNodeWithText("Anotar a las", substring = true).performScrollTo().performClick(); rule.waitForIdle()
+        rule.onNodeWithText("Anotar a las", substring = true).reach().performClick(); rule.waitForIdle()
         rule.onNodeWithText("Café").performClick()
         assertEquals(NoteKind.COFFEE, written.single().kind); assertEquals(minute(), written.single().minute.toFloat(), 1f); assertEquals(Sample.today.toString(), written.single().date)
     }
     @Test fun anotherDayCanBeTracedUnderneath() {
         val asked = mutableListOf<LocalDate>()
         rule.setContent { Root(Sample.full(), object : Actions { override fun peek(dates: List<LocalDate>) { asked += dates } }, { _, _ -> }, clock = ::clockAt) }
-        rule.waitForIdle(); rule.onNodeWithText("Calcar otro día").performClick(); rule.waitForIdle()
+        rule.waitForIdle(); rule.onNodeWithText("Calcar otro día").reach().performClick(); rule.waitForIdle()
         assertEquals(listOf(Sample.today.minusDays(7)), asked); rule.onNodeWithText("calco: ", substring = true, useUnmergedTree = true).assertExists()
         rule.onRoot().captureRoboImage(File(System.getenv("SISMO_SHOTS") ?: "build/shots", "calco.png").path)
         rule.onNodeWithText("Quitar").performClick(); rule.waitForIdle(); rule.onNodeWithText("Calcar otro día").assertExists()
     }
     @Test fun aWorkoutOpensAndBackReturns() {
         rule.setContent { Root(Sample.state(yesterday), object : Actions {}, { _, _ -> }, clock = ::clockAt) }
-        rule.waitForIdle(); rule.onAllNodesWithText("Pesas").onLast().performScrollTo().performClick(); rule.waitForIdle()
+        rule.waitForIdle(); rule.onAllNodesWithText("Pesas").onLast().reach().performClick(); rule.waitForIdle()
         rule.onNodeWithText("Frente a los anteriores").assertExists()
         rule.onNodeWithContentDescription("Volver").performClick(); rule.waitForIdle(); rule.onNodeWithText("Día").assertIsSelected()
     }

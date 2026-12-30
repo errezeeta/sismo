@@ -62,6 +62,15 @@ class ReadingTest {
         assertNull(reached(steps, 5999, 6000)); assertNull(reached(steps, null, 6000)); assertNull(reached(emptyList(), 9000, 6000))
         assertEquals(1215, reached(steps, 9000, 8000)) // el total manda aunque los tramos se queden cortos
     }
+    @Test fun theMapKnowsYourWeekdays() {
+        // 29 de diciembre de 2026: martes. Los sábados, el doble; hoy a medias.
+        val b = Book((0L..60).map { today.minusDays(it) }.map { Day(it.toString(), if (it == today) 10 else if (it.dayOfWeek.value == 6) 12000 else 6000) })
+        val w = weeks(b, Metric.STEPS, today)!!
+        assertEquals(1, w.from.dayOfWeek.value); assertEquals(WEEKS * 7, w.cells.size); assertEquals(10.0, w.cells[(WEEKS - 1) * 7 + 1]!!, 0.0); assertNull(w.cells.last())
+        assertEquals("hoy no baja la media", 6000.0, w.means[1]!!, 0.0); assertEquals(12000.0, w.means[5]!!, 0.0)
+        assertTrue(w.saying(Metric.STEPS)!!.startsWith("Los sábados son tus días más altos, con 12.000 de media"))
+        assertNull(weeks(Book(b.days.take(10)), Metric.STEPS, today)); assertNull("sin variación no hay mapa", weeks(Book((0L..60).map { Day(today.minusDays(it).toString(), 5) }), Metric.STEPS, today))
+    }
     @Test fun trendSmoothsAndSkipsWhereThereIsLittle() {
         assertEquals(listOf(2.0, 4.0, 4.0), trend(listOf(1.0, 3.0, 2.0, 7.0, 3.0), 1).subList(1, 4))
         assertEquals(listOf(null, null, null), trend(listOf(null, 5.0, null), 1))

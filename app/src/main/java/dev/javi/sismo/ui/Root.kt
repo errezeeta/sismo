@@ -65,7 +65,7 @@ fun Root(state: State, actions: Actions, onAlert: (Alert, Boolean) -> Unit, firs
     var metric by rememberSaveable { mutableStateOf(metric0) }
     // De qué hoja se llegó a una medida, para volver a ella.
     var origin by rememberSaveable { mutableStateOf<Tab?>(null) }
-    var days by rememberSaveable { mutableIntStateOf(30) }
+    var days by rememberSaveable { mutableIntStateOf(state.days) }
     var sheet by rememberSaveable { mutableStateOf(sheet0) }
     val scrolls = Tab.entries.map { rememberScrollState() }
     fun go(to: Tab) = scope.launch { pager.animateScrollToPage(to.ordinal, animationSpec = spring(dampingRatio = 1f, stiffness = 380f)) }
@@ -129,7 +129,7 @@ fun Root(state: State, actions: Actions, onAlert: (Alert, Boolean) -> Unit, firs
                                         when (t) {
                                             Tab.DAY -> DayScreen(state, actions, now.toLocalTime(), scroll, top, { sheet = SETTINGS }, { sheet = sheetOf(it) }) { open(it, t) }
                                             Tab.NIGHT -> NightScreen(state, actions, scroll, top) { open(it, t) }
-                                            Tab.TREND -> TrendScreen(state, metric, { metric = it; origin = null }, days, { days = it }, scroll, top, { sheet = it }) { actions.show(it); go(if (metric == Metric.SLEEP) Tab.NIGHT else Tab.DAY) }
+                                            Tab.TREND -> TrendScreen(state, metric, { metric = it; origin = null }, days, { days = it; actions.days(it) }, scroll, top, { sheet = it }) { actions.show(it); go(if (metric == Metric.SLEEP) Tab.NIGHT else Tab.DAY) }
                                         }
                                         }
                                     }

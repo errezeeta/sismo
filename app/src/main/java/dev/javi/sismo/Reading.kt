@@ -171,6 +171,31 @@ fun trend(values: List<Double?>, reach: Int): List<Double?> = values.indices.map
     near.takeIf { it.size > reach }?.average()
 }
 
+const val WEEKS = 13
+val WEEKDAYS = listOf("lunes", "martes", "miércoles", "jueves", "viernes", "sábados", "domingos")
+
+/** Las últimas [WEEKS] semanas, de lunes a domingo. [cells] va por semanas; [means], la media de cada día de la semana. */
+class Weeks(val from: LocalDate, val cells: List<Double?>, val means: List<Double?>) {
+    /** Qué día de la semana destaca, si de verdad destaca. */
+    fun saying(metric: Metric): String? {
+        if (metric.kind == Kind.BODY || means.any { it == null }) return null
+        val hi = means.maxOf { it!! }; val lo = means.minOf { it!! }
+        if (hi < lo * 1.08) return "Tus días se parecen mucho entre sí."
+        return "Los ${WEEKDAYS[means.indexOf(hi)]} son tus días más altos, con ${metric.withUnit(hi)} de media. Los ${WEEKDAYS[means.indexOf(lo)]}, los más bajos, con ${metric.withUnit(lo)}."
+    }
+}
+
+/** Null si hay menos de tres semanas de datos o si no varía. */
+fun weeks(book: Book, metric: Metric, today: LocalDate): Weeks? {
+    val from = monday(today).minusWeeks(WEEKS - 1L)
+    val cells = (0 until WEEKS * 7L).map { from.plusDays(it) }.map { if (it > today) null else metric.value(book, it.toString()) }
+    val known = cells.filterNotNull()
+    if (known.size < 21 || known.min() == known.max()) return null
+    // Hoy aún no ha terminado: no cuenta en la media.
+    val now = java.time.temporal.ChronoUnit.DAYS.between(from, today).toInt()
+    return Weeks(from, cells, (0..6).map { r -> (0 until WEEKS).mapNotNull { c -> (c * 7 + r).let { i -> if (metric.accumulates && i == now) null else cells[i] } }.takeIf { it.size >= 2 }?.average() })
+}
+
 enum class Stage(val key: String, val label: String) { AWAKE("AWAKE", "Despierto"), REM("REM", "REM"), LIGHT("LIGHT", "Ligero"), DEEP("DEEP", "Profundo") }
 fun stageOf(key: String): Stage = when (key) {
     "DEEP" -> Stage.DEEP

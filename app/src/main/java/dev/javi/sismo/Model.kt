@@ -27,6 +27,10 @@ class Prefs(private val p: SharedPreferences) {
     var look: Look
         get() = runCatching { Look.valueOf(p.getString("look", null)!!) }.getOrDefault(Look.AUTO)
         set(v) = p.edit().putString("look", v.name).apply()
+    /** Días que enseña la gráfica de Evolución. */
+    var days: Int
+        get() = p.getInt("days", 30)
+        set(v) = p.edit().putInt("days", v).apply()
     var cheered: String?
         get() = p.getString("cheered", null)
         set(v) = p.edit().putString("cheered", v).apply()
@@ -48,6 +52,7 @@ data class State(
     val message: String? = null,
     val goal: Int = 8000,
     val look: Look = Look.AUTO,
+    val days: Int = 30,
     val alerts: Set<Alert> = emptySet(),
     val notes: List<Note> = emptyList(),
     /** El último día en que ya se estampó el sello del objetivo. */
@@ -77,6 +82,7 @@ interface Actions {
     fun disconnect() = Unit
     fun goal(steps: Int) = Unit
     fun look(look: Look) = Unit
+    fun days(days: Int) = Unit
     fun update() = Unit
     fun read() = Unit
     fun note(note: Note) = Unit
@@ -91,7 +97,7 @@ class Model(app: Application) : AndroidViewModel(app), Actions {
     private val app = app as App
     private val repo get() = app.repo
     private val prefs = this.app.prefs
-    private val _state = MutableStateFlow(State(goal = prefs.goal, look = prefs.look, alerts = Alert.entries.filter(prefs::on).toSet(), cheered = prefs.cheered))
+    private val _state = MutableStateFlow(State(goal = prefs.goal, look = prefs.look, days = prefs.days, alerts = Alert.entries.filter(prefs::on).toSet(), cheered = prefs.cheered))
     val state = _state.asStateFlow()
     private var ticking: Job? = null
     private var behind: Job? = null
@@ -212,6 +218,7 @@ class Model(app: Application) : AndroidViewModel(app), Actions {
 
     override fun goal(steps: Int) { prefs.goal = steps; _state.update { it.copy(goal = steps) } }
     override fun look(look: Look) { prefs.look = look; _state.update { it.copy(look = look) }; viewModelScope.launch { Widget.refresh(app) } }
+    override fun days(days: Int) { prefs.days = days; _state.update { it.copy(days = days) } }
     fun alert(a: Alert, on: Boolean) {
         prefs.turn(a, on)
         if (a == Alert.MORNING) Morning.schedule(app, on)

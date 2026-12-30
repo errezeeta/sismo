@@ -99,6 +99,7 @@ fun DayScreen(state: State, actions: Actions, now: LocalTime, scroll: ScrollStat
     val key = state.date.toString()
     val today = state.date == state.today
     DayBar(state, actions, Card.Today(state.date), onSettings)
+    if (state.book.days.isNotEmpty()) WeekStrip(state, actions::show)
     Say(if (state.first) "Trayendo tus datos de Google…" else headline(state.book, state.date, state.today), Type.lead, modifier = Modifier.padding(horizontal = EDGE, vertical = 14.dp))
     remember(state.book, state.today, today) { if (today) strain(state.book, state.today) else null }?.let { Say(it, Type.strong, ink.pen, Modifier.padding(horizontal = EDGE).padding(bottom = 14.dp)) }
     val inside = state.inside[key]
@@ -123,15 +124,16 @@ fun DayScreen(state: State, actions: Actions, now: LocalTime, scroll: ScrollStat
     workouts.forEach { w -> WorkoutRow(w, null) { onWorkout(w) } }
 
     Heading("Movimiento", note = if (today) "hasta ahora" else null)
-    Kind.MOVE.rows(state, onMetric, today)
+    if (steps != null) { StepRuler(state, steps.toDouble(), today) { onMetric(Metric.STEPS) }; Rule() }
+    Kind.MOVE.rows(state, onMetric, today, if (steps != null) Metric.STEPS else null)
     Heading("Cuerpo", note = "al dormir")
     Kind.BODY.rows(state, onMetric, today)
     Legend()
 }
 
 @Composable
-private fun Kind.rows(state: State, onMetric: (Metric) -> Unit, today: Boolean) {
-    val shown = Metric.entries.filter { it.kind == this && (it.value(state.book, state.date.toString()) != null || usual(state.book, it, state.date) != null) }
+private fun Kind.rows(state: State, onMetric: (Metric) -> Unit, today: Boolean, told: Metric? = null) {
+    val shown = Metric.entries.filter { it.kind == this && it != told && (it.value(state.book, state.date.toString()) != null || usual(state.book, it, state.date) != null) }
     if (shown.isEmpty()) Say(if (state.first) "Llegando…" else "Todavía no hay medidas.", color = LocalInk.current.soft, modifier = Modifier.padding(horizontal = EDGE))
     shown.forEachIndexed { i, m -> if (i > 0) Rule(); Row(state, m, today) { onMetric(m) } }
 }
@@ -148,7 +150,7 @@ private fun Row(state: State, metric: Metric, today: Boolean, onClick: () -> Uni
         Column(Modifier.weight(1f)) {
             Say(metric.label, Type.body)
             val place = if (value == null || usual == null) null else usual.place(value)
-            Say(
+            Standing(
                 when {
                     value == null -> "sin dato"
                     metric == Metric.STEPS && value >= state.goal -> "objetivo cumplido"
@@ -159,7 +161,7 @@ private fun Row(state: State, metric: Metric, today: Boolean, onClick: () -> Uni
                     place == Place.USUAL -> "lo habitual"
                     else -> "aprendiendo lo tuyo"
                 },
-                Type.print, ink.soft,
+                place.takeUnless { metric.accumulates && today || metric == Metric.STEPS }, metric.kind,
             )
         }
         if (usual != null) Gauge(usual, value, ink.of(metric.kind), Modifier.width(84.dp).clearAndSetSemantics {})
@@ -276,7 +278,8 @@ private fun Everything(state: State, measured: List<Metric>, onSheet: (String) -
             ) {
                 Column(Modifier.width(116.dp)) {
                     Say(m.label)
-                    Say(if (week == null || band == null) "aprendiendo" else when (band.place(week)) { Place.BELOW -> "por debajo"; Place.ABOVE -> "por encima"; Place.USUAL -> "lo habitual" }, Type.print, ink.soft)
+                    val place = if (week == null) null else band?.place(week)
+                    Standing(when (place) { null -> "aprendiendo"; Place.BELOW -> "por debajo"; Place.ABOVE -> "por encima"; Place.USUAL -> "lo habitual" }, place, m.kind)
                 }
                 Spark(points, band, m, Modifier.weight(1f).padding(horizontal = 8.dp))
                 Say(week?.let(m::text) ?: "––", Type.value.copy(fontSize = 22.sp), modifier = Modifier.width(80.dp), lines = 1, align = androidx.compose.ui.text.style.TextAlign.End)
@@ -360,6 +363,7 @@ private fun ColumnScope.Detail(state: State, metric: Metric, days: Int, onDays: 
         }
         Say(metric.about, color = ink.soft)
     }
+    DayMap(state, metric, onDay)
     val since = state.today.minusDays(days - 1L).toString()
     val workouts = remember(state.book, since) { state.book.workouts.filter { it.date >= since }.asReversed() }
     if (metric.kind == Kind.MOVE && workouts.isNotEmpty()) {
