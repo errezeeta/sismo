@@ -183,7 +183,7 @@ fun Strip(
         } finally { if (stamp.value > 0f || !seen) withContext(NonCancellable) { stamp.snapTo(1f) }; if (stamp.value == 1f) cheered() }
     }
     val waiting = loading(day) && !moving
-    val head by sweeping(waiting, 2100)
+    val head by sweeping(waiting, 2600)
     val beat = heartbeat(if (moving) null else shown.pulseAt(minute().roundToInt())?.get(1), day)
     // En marcha, la aguja se recoge en un punto fino; al parar, vuelve a abrirse y a latir.
     val calm by animateFloatAsState(if (moving) 0f else 1f, if (moving) tween(110) else spring(dampingRatio = .5f, stiffness = 320f), label = "calma")

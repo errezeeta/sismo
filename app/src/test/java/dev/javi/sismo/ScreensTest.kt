@@ -215,10 +215,18 @@ class GestureTest {
         rule.mainClock.advanceTimeBy(100); shoot("recarga_1"); assertEquals(0, asked)
         rule.onRoot().performTouchInput { up() }
         rule.mainClock.advanceTimeBy(120); shoot("recarga_2"); assertEquals(1, asked)
-        rule.mainClock.advanceTimeBy(1500); shoot("recarga_3"); assertTrue(rule.onAllNodesWithText("Hoy")[0].getUnclippedBoundsInRoot().top > home)
+        if (System.getenv("SISMO_FRAMES") != null) repeat(60) { rule.mainClock.advanceTimeByFrame(); shoot("f_%02d".format(it)) } else rule.mainClock.advanceTimeBy(1500)
+        shoot("recarga_3"); assertTrue(rule.onAllNodesWithText("Hoy")[0].getUnclippedBoundsInRoot().top > home)
         state.value = state.value.copy(busy = false)
         rule.mainClock.advanceTimeBy(1900); shoot("recarga_4")
+        if (System.getenv("SISMO_FRAMES") != null) repeat(90) { rule.mainClock.advanceTimeByFrame(); shoot("g_%02d".format(it)) }
         rule.mainClock.advanceTimeBy(3000); assertEquals(home.value, rule.onAllNodesWithText("Hoy")[0].getUnclippedBoundsInRoot().top.value, 1f)
+    }
+    /** A 60 fotogramas por segundo la aguja no puede saltarse la punta del latido. */
+    @Test fun theNeedleClimbsTheBeatInSeveralFrames() {
+        val step = PACE / 60
+        assertTrue((0..2000).maxOf { val u = it / 2000f * (1 - step); kotlin.math.abs(ecg(u + step) - ecg(u)) } < .34f)
+        assertEquals(0f, ecg(0f), .01f); assertEquals(0f, ecg(1f), .01f)
     }
     @Test fun updatingOnItsOwnMovesNothing() {
         val state = mutableStateOf(Sample.state())
